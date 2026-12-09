@@ -73,8 +73,29 @@ def check_agreement(body):
         fail(503,"运营方尚未发布正式协议与隐私政策。")
     return doc
 
+def chief_phone():
+    """The single chief administrator is whoever holds the phone number in the deployment configuration."""
+    value=os.getenv("ZFXX_SUPER_ADMIN_PHONE","").strip()
+    if not value:
+        return ""
+    digits=re.sub(r"^(?:\+86|0086)","",re.sub(r"[ -]","",value))
+    if not re.fullmatch(r"1[3-9][0-9]{9}",digits):
+        raise RuntimeError("ZFXX_SUPER_ADMIN_PHONE 须为一个中国大陆手机号。")
+    return digits
+
+def is_chief(m):
+    phone=chief_phone()
+    return bool(phone and m and m.phone==phone and m.mfa)
+
+def sync_chief(c):
+    """Give the configured chief every permission. The account needs an authenticator from the operator console first."""
+    phone=chief_phone()
+    if phone:
+        c.execute(update(d.members).where(d.members.c.phone==phone,d.members.c.mfa!=b"").values(
+            role="admin",permissions=" ".join(sorted(PERMISSIONS))))
+
 def public_member(m):
-    return dict(id=m.id, name=m.name, role=m.role, permissions=m.permissions.split(),
+    return dict(id=m.id, name=m.name, role=m.role, permissions=m.permissions.split(), chief=is_chief(m),
                 qualified=bool(m.qualified and m.cycle_end>d.now()), points=m.points,
                 agreementVersion=m.agreement_version, cycleEndsAt=m.cycle_end,
                 representative=m.representative, organization=m.organization,

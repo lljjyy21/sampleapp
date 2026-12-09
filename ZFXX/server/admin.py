@@ -3,8 +3,10 @@ import json
 from fastapi import APIRouter, Request
 from sqlalchemy import delete, exists, or_, select, update
 
+import pyotp
+
 from . import db as d
-from .auth import clean, fail, member, phone_number, points, public_member, sha
+from .auth import PERMISSIONS, clean, fail, is_chief, member, phone_number, points, public_member, sha
 from .gateway import completion, limit, settings
 from .library import RATES, asset, check_revision, pack, page_image, pages
 
@@ -151,7 +153,7 @@ def review(asset_id:str,body:dict,req:Request):
     with d.transaction() as c:
         reviewer=member(c,req,"review")
         a=asset(c,asset_id,True)
-        if a.owner==reviewer.id:
+        if a.owner==reviewer.id and not is_chief(reviewer):
             fail(403,"本人提交的成果须由另一位审核人员办理。")
         check_revision(body,a,required=a.revision>1)
         if a.status!="pending" or (a.enterprise and not a.rep_confirmed):
@@ -182,7 +184,7 @@ def qualify(target:str,body:dict,req:Request):
         m=d.current_member(c,target,True)
         if not m or not m.active:
             fail(404,"名单成员不存在或已停用。")
-        if approved and m.id==admin.id:
+        if approved and m.id==admin.id and not is_chief(admin):
             fail(403,"本人的共享资格须由另一位资格管理员确认。")
         if approved:
             if m.cycle_end<=d.now() or not m.agreement_hash:
@@ -216,7 +218,7 @@ def propose_grant(body:dict,req:Request):
                 if previous.payload_hash!=payload_hash:
                     fail(409,"请求标识已用于其他发放申请。")
                 return {"id":previous.grant_id,"status":previous.status}
-        if target==m.id:
+        if target==m.id and not is_chief(m):
             fail(403,"不能为本人申请发分。")
         recipient=d.current_member(c,target)
         if not recipient or not recipient.active or not recipient.agreement_hash:
@@ -246,7 +248,7 @@ def approve_grant(grant_id:str,req:Request):
         g=d.one(c,select(d.grants).where(d.grants.c.id==grant_id).with_for_update())
         if not g:
             fail(404,"发放申请不存在。")
-        if m.id==g.creator or m.id==g.member_id:
+        if (m.id==g.creator or m.id==g.member_id) and not is_chief(m):
             fail(403,"须由另一位有发分权限的管理员复核。")
         if g.status=="approved":
             return {"status":"approved"}
@@ -258,6 +260,64 @@ def approve_grant(grant_id:str,req:Request):
         d.audit_event(c,m.id,"approve-grant",g.id)
         return {"status":"approved"}
 
+def chief(c,req,lock=False):
+    m=member(c,req,lock=lock)
+    if not is_chief(m):
+        fail(403,"仅总管理员可以任免分管理员。")
+    return m
+
+def deputy(r):
+    return dict(id=r.id,name=r.name,organization=r.organization,phoneTail=r.phone[-4:],
+                permissions=r.permissions.split(),active=r.active,chief=is_chief(r))
+
+@router.get("/deputies")
+def deputies(req:Request):
+    with d.engine.connect() as c:
+        chief(c,req)
+        rows=c.execute(select(d.members).where(d.members.c.permissions!="").order_by(d.members.c.name)).mappings()
+        return {"items":[deputy(r) for r in rows],"permissions":sorted(PERMISSIONS)}
+
+@router.post("/deputies")
+def appoint_deputy(body:dict,req:Request):
+    """Appoint a listed member as a deputy administrator, or change a deputy's duties."""
+    perms=body.get("permissions")
+    if (not isinstance(perms,list) or not perms or len(perms)>len(PERMISSIONS) or
+            not all(isinstance(x,str) for x in perms) or set(perms)-PERMISSIONS):
+        fail(422,"请至少选择一项分管理员职责。")
+    target=clean(body.get("memberId"),64,"会员编号")
+    with d.transaction() as c:
+        actor=chief(c,req,lock=True)
+        m=d.current_member(c,target,True)
+        if not m or not m.active:
+            fail(404,"名单成员不存在或已停用。")
+        if m.id==actor.id or is_chief(m):
+            fail(409,"总管理员已拥有全部职责，由部署配置指定。")
+        values=dict(role="admin",permissions=" ".join(sorted(set(perms))))
+        enrollment=None
+        if not m.permissions or not m.mfa or body.get("resetAuthenticator") is True:
+            seed=pyotp.random_base32()
+            values.update(mfa=d.cipher.encrypt(seed.encode()),totp_step=-1)
+            enrollment=dict(secret=seed,uri=pyotp.TOTP(seed).provisioning_uri(name=m.name,issuer_name="ZFXX"))
+        c.execute(update(d.members).where(d.members.c.id==m.id).values(**values))
+        # Existing sessions were issued without this account's second factor or with other duties.
+        c.execute(delete(d.sessions).where(d.sessions.c.member_id==m.id))
+        d.audit_event(c,actor.id,"appoint-deputy",m.id,values["permissions"])
+        return dict(deputy(d.current_member(c,m.id)),enrollment=enrollment)
+
+@router.post("/deputies/{target}/revoke")
+def revoke_deputy(target:str,req:Request):
+    with d.transaction() as c:
+        actor=chief(c,req,lock=True)
+        m=d.current_member(c,target,True)
+        if not m or not m.permissions:
+            fail(404,"未找到该分管理员。")
+        if m.id==actor.id or is_chief(m):
+            fail(409,"总管理员由部署配置指定，不能在此撤销。")
+        c.execute(update(d.members).where(d.members.c.id==m.id).values(role="member",permissions="",mfa=b"",totp_step=-1))
+        c.execute(delete(d.sessions).where(d.sessions.c.member_id==m.id))
+        d.audit_event(c,actor.id,"revoke-deputy",m.id)
+        return {"revoked":True}
+
 @router.get("/audit")
 def audit_trail(req:Request):
     with d.engine.connect() as c:
@@ -268,6 +328,8 @@ def audit_trail(req:Request):
             "grant":["propose-grant","approve-grant"],
             "model":["model-test-failed","model-save-failed","model-test-ok","enable-model"]}
         allowed=[event for scope in m.permissions.split() for event in by_permission.get(scope,[])]
+        if is_chief(m):
+            allowed+=["appoint-deputy","revoke-deputy"]
         if not allowed:
             fail(403,"此账户没有管理流水查看权限。")
         rows=c.execute(select(d.audit).where(d.audit.c.action.in_(allowed))

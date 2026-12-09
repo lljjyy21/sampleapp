@@ -32,6 +32,7 @@ def main():
         "ZFXX_LEGAL_APPROVED": "no",
         "ZFXX_AGREEMENT_VERSION": "V1.4",
         "ZFXX_MAX_SESSIONS": "2",
+        "ZFXX_SUPER_ADMIN_PHONE": "",
         "ZFXX_WECHAT_APPID": "",
         "ZFXX_WECHAT_SECRET": "",
         "ZFXX_SMS_PROVIDER": "",

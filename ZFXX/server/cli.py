@@ -9,7 +9,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import db as d
-from .auth import PERMISSIONS, clean, phone_number
+from .auth import PERMISSIONS, chief_phone, clean, phone_number
 
 def parser():
     p=argparse.ArgumentParser(prog="python -m server.cli",description="浙服新享协会运营控制台")
@@ -104,6 +104,10 @@ def main():
                                     PERMISSIONS if args.role=="admin" else set()))
             if args.role=="member" and perms or args.role=="reviewer" and perms!={"review"}:
                 p.error("权限与角色不匹配。")
+            if phone==chief_phone():
+                if args.role!="admin":
+                    p.error("该手机号是部署配置指定的总管理员，请使用 --role admin 登记。")
+                perms=set(PERMISSIONS)
             organization=clean(args.organization,180,"企业名称",False)
             if args.representative and not organization:
                 p.error("企业授权代表须指定已核验的企业名称。")

@@ -40,7 +40,7 @@ nav svg{width:23px;height:23px}nav small{display:none}nav a.active{color:#35612f
 .wechat-code{display:block;font:700 clamp(1.8rem,8vw,2.7rem)/1.5 ui-monospace,monospace;color:var(--green);letter-spacing:.1em;padding:.35rem 0}
 .reading{width:100%;height:auto;display:block;border-radius:8px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 dialog{width:min(540px,92vw);max-height:80dvh;border:1px solid var(--line);border-radius:18px;padding:22px;color:var(--ink);background:var(--surface)}
-dialog::backdrop{background:#20271f69}#dialog-body{max-height:52dvh;overflow:auto;white-space:pre-wrap;font-size:.94rem}#dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+dialog::backdrop{background:#20271f69}#dialog-body{max-height:52dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.94rem}#dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 #notice:not(:empty){position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#293c29;color:white;border-radius:12px;padding:9px 16px;max-width:88%;width:max-content;z-index:5;font-size:.88rem}
 body[data-view=find] .stage{display:flex;flex-direction:column}
 body[data-view=find] .stage::after{content:"";display:block;flex:1 0 clamp(90px,16svh,165px);margin-top:10px;background:url('/silk.webp') no-repeat center bottom/100% 100%}

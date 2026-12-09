@@ -14,6 +14,7 @@ python -m uvicorn server.app:app --host 127.0.0.1 --port 8080
 
 | 环境变量 | 用途 |
 |---|---|
+| `ZFXX_SUPER_ADMIN_PHONE` | 总管理员的名单手机号，只能填一个。该手机号须以 `member-add --role admin` 登记并配对验证器，之后自动拥有全部职责，可在联盟管理中任免分管理员，且不受“不得办理本人事项”的限制。留空时没有总管理员，管理员只能由命令行登记。 |
 | `ZFXX_ENV` | 必填。服务器设置 `production` 开启生产部署检查，开发与测试设置 `local`。未设置时服务拒绝启动。 |
 | `ZFXX_DATABASE_URL` | 生产环境使用 `postgresql+psycopg://用户名:密码@主机:5432/库名`。本地可省略，使用 SQLite。 |
 | `ZFXX_DATA_DIR` | 本地配置、SQLite 和开发主密钥目录。默认在当前账号的 `.zfxx`。限制操作系统访问权限。 |

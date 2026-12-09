@@ -14,6 +14,8 @@ from . import admin, auth, content, db as d, feedback, gateway, library, phone, 
 @asynccontextmanager
 async def lifespan(app):
     d.init()
+    with d.transaction() as c:
+        auth.sync_chief(c)
     yield
 
 app=FastAPI(title="浙服新享",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)

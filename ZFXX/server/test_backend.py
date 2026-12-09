@@ -144,6 +144,63 @@ class BackendIntegration(unittest.TestCase):
                 self.post("assets",busy,entry(f"待审{index}","待审正文"+d.uid()))
             self.post("assets",busy,entry("超出上限","待审正文"+d.uid()),429)
 
+    def test_17_chief_administrator_and_deputies(self):
+        chief_id,body=self.roster("admin","review")
+        with patch.dict(os.environ,{"ZFXX_SUPER_ADMIN_PHONE":"+86 "+body["phone"]}):
+            with d.transaction() as c:
+                auth.sync_chief(c)
+            with patch("server.auth.wechat",return_value=(body["phone"],"fixture-"+chief_id)):
+                session=self.post("auth/wechat",{},body)
+            chief={"Authorization":"Bearer "+session["token"]}
+            self.assertTrue(session["user"]["chief"])
+            self.assertEqual(sorted(session["user"]["permissions"]),["grant","model","qualify","review"])
+            other_id,other=self.login("admin","review qualify grant model")
+            self.assertFalse(self.client.get("/api/me",headers=other).json()["chief"])
+            self.assertEqual(self.client.get("/api/admin/deputies",headers=other).status_code,403)
+            target,member_headers=self.login()
+            self.post("admin/deputies",other,dict(memberId=target,permissions=["review"]),403)
+            self.post("admin/deputies",chief,dict(memberId=target,permissions=[]),422)
+            self.post("admin/deputies",chief,dict(memberId=target,permissions=["review","owner"]),422)
+            self.post("admin/deputies",chief,dict(memberId=chief_id,permissions=["review"]),409)
+            made=self.post("admin/deputies",chief,dict(memberId=target,permissions=["review","qualify"]))
+            self.assertEqual(made["permissions"],["qualify","review"])
+            seed=made["enrollment"]["secret"]
+            self.assertIn(seed,made["enrollment"]["uri"])
+            # The appointment ends the member's old session; the next login needs the new authenticator.
+            self.assertEqual(self.client.get("/api/me",headers=member_headers).status_code,401)
+            with d.engine.connect() as c:
+                phone=d.current_member(c,target).phone
+            login=dict(body,phone=phone,code=d.uid(),phoneCode=d.uid())
+            with patch("server.auth.wechat",return_value=(phone,"fixture-"+target)):
+                self.post("auth/wechat",{},dict(login,totp="000000"),403)
+                deputy={"Authorization":"Bearer "+self.post("auth/wechat",{},dict(login,code=d.uid(),totp=pyotp.TOTP(seed).now()))["token"]}
+            self.assertEqual(self.client.get("/api/admin/pending",headers=deputy).status_code,200)
+            self.assertEqual(self.client.get("/api/admin/grants",headers=deputy).status_code,403)
+            changed=self.post("admin/deputies",chief,dict(memberId=target,permissions=["grant"]))
+            self.assertIsNone(changed["enrollment"])
+            listed={x["id"]:x for x in self.client.get("/api/admin/deputies",headers=chief).json()["items"]}
+            self.assertTrue(listed[chief_id]["chief"])
+            self.assertEqual(listed[target]["permissions"],["grant"])
+            self.assertNotIn("phone",listed[target])
+            # The chief alone may handle the chief's own submission, qualification and grant.
+            own=self.post("assets",chief,dict(title="总管理员投稿",summary="摘要",type="资料",content="总管理员正文"+d.uid(),consent=True))["id"]
+            self.post(f"admin/assets/{own}/review",chief,{"approve":True})
+            self.post(f"admin/members/{chief_id}/qualify",chief,{"qualified":True})
+            grant=self.post("admin/grants",chief,dict(memberId=chief_id,amount=7,reason="总管理员发分"))["id"]
+            before=self.client.get("/api/me",headers=chief).json()["points"]
+            self.post(f"admin/grants/{grant}/approve",chief)
+            self.assertEqual(self.client.get("/api/me",headers=chief).json()["points"],before+7)
+            self.post(f"admin/deputies/{chief_id}/revoke",chief,None,409)
+            self.post(f"admin/deputies/{target}/revoke",chief)
+            with d.engine.connect() as c:
+                gone=d.current_member(c,target)
+                self.assertEqual((gone.role,gone.permissions,gone.mfa),("member","",b""))
+            actions={x["action"] for x in self.client.get("/api/admin/audit",headers=chief).json()["items"]}
+            self.assertTrue({"appoint-deputy","revoke-deputy"}<=actions)
+        # Without the setting nobody is chief, even an administrator holding every permission.
+        self.assertFalse(self.client.get("/api/me",headers=other).json()["chief"])
+        self.assertEqual(self.client.get("/api/admin/deputies",headers=other).status_code,403)
+
     def test_02_admin_mfa_cookie(self):
         mid,b=self.roster("reviewer","review")
         with d.engine.connect() as c:

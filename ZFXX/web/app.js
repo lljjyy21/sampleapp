@@ -385,7 +385,7 @@ function reviewMetadata(x){
   return '<p class="meta">'+terms.map(esc).join('<br>')+'</p>';
 }
 function grantRow(g){
-  return '<div class="entry"><b>'+esc(g.memberName)+'　+'+esc(g.amount)+' 分</b><p>'+esc(g.reason)+'</p><p class="meta">经办 '+esc(g.createdBy)+' · '+(g.status==='approved'?'已复核 · '+esc(g.approvedBy):'待另一位经办人复核')+'</p>'+(g.status==='pending'&&g.createdBy!==state.user.id?button('grantApprove','复核入账',g.id):'')+'</div>';
+  return '<div class="entry"><b>'+esc(g.memberName)+'　+'+esc(g.amount)+' 分</b><p>'+esc(g.reason)+'</p><p class="meta">经办 '+esc(g.createdBy)+' · '+(g.status==='approved'?'已复核 · '+esc(g.approvedBy):'待另一位经办人复核')+'</p>'+(g.status==='pending'&&(g.createdBy!==state.user.id||state.user.chief)?button('grantApprove','复核入账',g.id):'')+'</div>';
 }
 async function publishedResults(form,offset=0){
   const target=document.querySelector('#published-results'),q=form.elements.q.value.trim();
@@ -396,12 +396,31 @@ async function publishedResults(form,offset=0){
   target.innerHTML=data.items.map(x=>'<div class="entry"><b>'+esc(x.title)+'</b><p>'+esc(x.submitter)+' · '+esc(x.kind)+' · 第 '+esc(x.revision)+' 版</p>'+button('admin-withdraw','撤回已发布成果',x.id)+'</div>').join('')||empty('没有匹配的已发布成果。');
   if(offset||data.hasMore)target.insertAdjacentHTML('beforeend','<div class="actions">'+(offset?button('published-prev','上一组'):'')+(data.hasMore?button('published-next','下一组'):'')+'</div>');
 }
+const duties={review:'内容审核',qualify:'名单与共享资格',grant:'人工发分',model:'模型配置'};
+function deputyRow(x){
+  return '<div class="entry"><b>'+esc(x.name)+(x.chief?'　总管理员':'')+'</b><p class="meta">'+esc(x.organization||'未登记单位')+' · 手机尾号 '+esc(x.phoneTail)+(x.active?'':' · 已停用')+'</p><p>'+esc(x.chief?'全部职责，由部署配置指定':Object.keys(duties).filter(k=>x.permissions.includes(k)).map(k=>duties[k]).join('、'))+'</p>'+(x.chief?'':button('deputy-revoke','撤销分管理员',x.id))+'</div>';
+}
+function fillDeputyDuties(form){
+  const current=list(state.deputies).find(x=>x.id===form.elements.memberId.value);
+  form.querySelectorAll('[name=duty]').forEach(box=>{box.checked=!!current&&current.permissions.includes(box.value);});
+  form.elements.resetAuthenticator.checked=false;form.elements.resetAuthenticator.disabled=!current;
+}
+document.addEventListener('change',event=>{if(event.target.name==='memberId'&&event.target.form?.id==='deputy')fillDeputyDuties(event.target.form);});
+function deputyPanel(deputies,members){
+  state.deputies=list(deputies.items).filter(x=>!x.chief);
+  const options='<option value="">请选择</option>'+list(members.items).filter(m=>m.active&&m.id!==state.user.id).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+' · '+esc(m.id)+'</option>').join('');
+  return '<section class="panel"><h2>分管理员</h2><p class="meta">总管理员只有一位，由服务器配置的手机号确定。分管理员可有多名，由总管理员在此任免。</p>'+list(deputies.items).slice().sort((a,b)=>b.chief-a.chief).map(deputyRow).join('')+
+    '<details class="card"><summary>任命或调整分管理员</summary><form id="deputy"><label>名单成员<select name="memberId" required>'+options+'</select></label>'+
+    Object.entries(duties).map(([k,v])=>'<label class="check"><input name="duty" type="checkbox" value="'+k+'"><span>'+v+'</span></label>').join('')+
+    '<label class="check"><input name="resetAuthenticator" type="checkbox"><span>为已任命的分管理员重新发放验证器</span></label><button class="primary">保存任命</button></form></details></section>';
+}
 async function adminView(tick){
-  const [members,pending,grants,model]=await Promise.all([scope('qualify')||scope('grant')?api('/admin/members'):{items:[]},scope('review')?api('/admin/pending'):{items:[]},scope('grant')?api('/admin/grants'):{items:[]},scope('model')?api('/admin/model'):{}]);
+  const [members,pending,grants,model,deputies]=await Promise.all([scope('qualify')||scope('grant')?api('/admin/members'):{items:[]},scope('review')?api('/admin/pending'):{items:[]},scope('grant')?api('/admin/grants'):{items:[]},scope('model')?api('/admin/model'):{},state.user?.chief?api('/admin/deputies'):{items:[]}]);
   if(!checkCurrent(tick))return;
   state.modelVersion=model.version;
   const membersOptions=list(members.items).filter(m=>m.active&&m.signed).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+' · '+esc(m.id)+'</option>').join('');
   app.innerHTML='<div class="head"><h1>联盟管理</h1>'+button('me','返回我的')+'</div>'+
+    (state.user?.chief?deputyPanel(deputies,members):'')+
     (scope('review')?'<section class="panel"><h2>内容审核</h2>'+list(pending.items).map(x=>'<div class="entry" data-revision="'+esc(x.revision)+'"><b>'+esc(x.title)+'</b><p>'+esc(x.summary)+'</p>'+reviewMetadata(x)+'<p class="pre">'+esc(x.reviewNotes||'')+'</p><div class="actions">'+button('review-info','查看审核材料',x.id)+button('analyze','AI 辅助审核',x.id)+button('approve','通过并发布',x.id)+button('reject','退回',x.id)+'</div></div>').join('')+(!pending.items?.length?empty('暂无待审内容'):'')+'</section>':'')+
     (scope('review')?'<section class="panel"><h2>已发布成果管理</h2><form id="published-search"><label>成果标题、编号或提交人<input name="q" maxlength="150"></label><button>查询已发布成果</button></form><div id="published-results"></div></section>':'')+
     '<section class="panel"><h2>运营审计</h2>'+button('audit','查看近期审核记录')+'</section>'+
@@ -604,6 +623,14 @@ document.addEventListener('submit',async ev=>{
       await api('/admin/grants',{json:{...grant,requestId:pendingGrant.requestId}});
       pendingGrant=null;message('已提交，请另一位授权人员复核');await route();
     }
+    if(f.id==='deputy'){
+      const permissions=[...f.querySelectorAll('[name=duty]:checked')].map(x=>x.value);
+      if(!permissions.length)throw Error('请至少选择一项职责。');
+      const made=await api('/admin/deputies',{json:{memberId:f.elements.memberId.value,permissions,resetAuthenticator:f.elements.resetAuthenticator.checked}});
+      await route();
+      if(made.enrollment)await popup('验证器配对信息','请当面交给 '+made.name+' 本人，在验证器应用中手动添加。此信息只显示这一次。\n\n密钥：'+made.enrollment.secret+'\n\n'+made.enrollment.uri);
+      else message('分管理员职责已更新，对方需重新登录。');
+    }
     if(f.id==='published-search')await publishedResults(f);
     if(f.id==='roster'){await api('/admin/members',{json:d});message('已登记，待会员本人绑定签约');await route();}
     if(f.id==='model'){if(!state.modelTicket)throw Error('请先测试连接');await api('/admin/model',{json:{ticket:state.modelTicket}});message('新配置已启用');await route();}
@@ -735,8 +762,9 @@ document.addEventListener('click',async ev=>{
       else {await api('/admin/members/'+id+'/status',{json:{action:a}});await route();}
       message('操作已记录');
     }
+    if(a==='deputy-revoke'&&await popup('撤销分管理员','撤销后该成员恢复为普通会员，原验证器失效，需重新登录。','确认撤销')){await api('/admin/deputies/'+id+'/revoke',{json:{}});message('已撤销');await route();}
     if(a==='review-info'){const x=await api('/admin/pending');const asset=x.items.find(i=>i.id===id);if(asset)await reader(id,asset.pages);else message('该记录已处理');}
-    if(a==='audit'){const log=await api('/admin/audit');const names={published:'发布',rejected:'退回',withdraw:'撤回','ai-review':'AI 辅助审核','confirm-enterprise-rights':'企业授权','register-approved-member':'登记已批准名单',qualify:'批准资格','suspend-qualification':'暂停资格','renew-ready':'确认续期名单',disable:'停用名单成员',enable:'恢复名单成员','propose-grant':'申请人工发分','approve-grant':'复核人工发分','model-test-ok':'模型测试通过','model-test-failed':'模型测试失败','model-save-failed':'模型启用失败','enable-model':'启用模型'};await popup('近期审核记录',log.items.map(x=>new Date(x.created*1000).toLocaleString()+'　'+(names[x.action]||x.action)+'\n经办 '+x.actor+'　对象 '+x.subject+(x.detail?'　'+x.detail:'')).join('\n\n')||'暂无审核记录');}
+    if(a==='audit'){const log=await api('/admin/audit');const names={published:'发布',rejected:'退回',withdraw:'撤回','ai-review':'AI 辅助审核','confirm-enterprise-rights':'企业授权','register-approved-member':'登记已批准名单',qualify:'批准资格','suspend-qualification':'暂停资格','renew-ready':'确认续期名单',disable:'停用名单成员',enable:'恢复名单成员','propose-grant':'申请人工发分','approve-grant':'复核人工发分','model-test-ok':'模型测试通过','model-test-failed':'模型测试失败','model-save-failed':'模型启用失败','enable-model':'启用模型','appoint-deputy':'任命或调整分管理员','revoke-deputy':'撤销分管理员'};await popup('近期审核记录',log.items.map(x=>new Date(x.created*1000).toLocaleString()+'　'+(names[x.action]||x.action)+'\n经办 '+x.actor+'　对象 '+x.subject+(x.detail?'　'+x.detail:'')).join('\n\n')||'暂无审核记录');}
     if(a==='analyze'){b.disabled=true;try{const result=await api('/admin/assets/'+id+'/analyze',{json:{}});await popup('AI 审核意见',result.reviewNotes);await route();}finally{b.disabled=false;}}
     const revision=Number(b.closest('[data-revision]')?.dataset.revision);
     if(a==='confirmEnterprise'&&await popup('确认企业授权','本人作为企业授权代表确认此成果的权属、对应委员及平台 AI 用途。','确认授权')){await api('/assets/'+id+'/confirm',{json:{confirmed:true,revision}});await route();}
