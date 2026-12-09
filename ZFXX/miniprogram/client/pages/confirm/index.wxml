@@ -1,0 +1,10 @@
+<import src="../../lib/surface.wxml"/><template is="silkSurface"/>
+<member-gate wx:if="{{!user}}" bindsigned="refresh"/><view wx:else class="wrap">
+<view class="hero"><view class="title">确认 App 或网页登录</view><view class="subtitle">输入您本人正在使用的 App 或网页上显示的 8 位确认码。</view></view>
+<view class="panel"><view class="field"><text class="label">登录确认码</text><input class="input" value="{{displayCode}}" maxlength="20" bindinput="edit" disabled="{{busy}}" placeholder="8 位字母或数字" confirm-type="done" bindconfirm="inspect"/></view>
+<button wx:if="{{!request}}" class="primary" loading="{{busy}}" disabled="{{busy || displayCode.length !== 8}}" bindtap="inspect">核对登录请求</button></view>
+<view wx:if="{{request}}" class="panel soft"><view class="heading">核对后确认</view><view>会员　{{user.name}}（{{user.id}}）</view><view>登录客户端　{{request.clientLabel}}</view><view>登录确认码　{{request.displayCode}}</view><view>有效至　{{expiry}}</view><view wx:if="{{request.agreementVersion}}">协议版本　{{request.agreementVersion}}</view>
+<view class="hint">仅确认您本人发起的登录。请核对客户端和确认码，切勿替他人确认。</view>
+<view wx:if="{{request.requiresTotp}}" class="field"><text class="label">管理员动态验证码</text><input class="input" type="number" password value="{{totp}}" maxlength="6" disabled="{{busy}}" bindinput="otp" placeholder="输入尚未使用的 6 位验证码"/><view class="hint">刚用于登录小程序的验证码已使用，请等待验证器显示下一组。</view></view>
+<button class="primary spacer" disabled="{{busy || (request.requiresTotp && totp.length !== 6)}}" loading="{{busy}}" bindtap="approve">确认本人发起的登录</button></view>
+<view class="error" wx:if="{{error}}">{{error}}</view><button class="secondary" disabled="{{busy}}" bindtap="back">暂不确认，返回</button></view>

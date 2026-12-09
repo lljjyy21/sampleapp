@@ -1,0 +1,42 @@
+<import src="../../lib/surface.wxml"/><template is="silkSurface"/>
+<member-gate wx:if="{{!user}}" bindsigned="refresh"/>
+<view wx:else class="wrap silk-page reference-page share-page">
+  <view class="brand"><image src="/assets/wordmark.png" mode="aspectFit"/><text>浙服新享</text></view>
+  <view class="attribution">浙江省服装行业协会新生代共享联盟</view>
+  <view class="hero"><view class="title">{{editId ? '修改退回稿' : '去分享'}}</view><view class="subtitle">{{type}}审核发布后，可获 {{type === '评价' ? 5 : type === '技术' || type === '专利' ? 30 : 10}} 积分。</view></view>
+  <view wx:if="{{editId}}" class="panel soft">退回原因　{{reviewReason || '请联系审核员了解修改要求。'}}<button class="plain" bindtap="newSubmission">返回新投稿</button></view>
+  <view wx:if="{{receipt}}" class="panel soft">{{receipt}}<button class="plain" bindtap="records">查看我的贡献</button></view>
+  <view class="native-options"><button wx:for="{{choices}}" wx:key="type" data-type="{{item.type}}" bindtap="pickKind" disabled="{{busy}}" class="{{type === item.type ? 'chosen' : ''}}">{{item.type}}</button></view>
+  <view id="share-fields">
+    <view wx:if="{{type === '评价'}}" class="panel"><view class="spread"><text class="label">实际使用评分</text><text class="small">{{rating.score ? '已选 '+rating.score+' 星' : '请选择 1 至 5 星'}}</text></view>
+      <view class="native-stars"><button wx:for="{{stars}}" wx:key="*this" aria-label="{{item}} 星" data-score="{{item}}" bindtap="chooseScore">{{rating.score >= item ? '★' : '☆'}}</button></view>
+    </view>
+    <view class="panel"><view class="spread"><text class="strong">{{file ? file.name : attachmentName || originalFilename || '选择附件'}}</text><text class="small">最多 10 MiB</text></view>
+      <view class="actions"><button class="action" bindtap="pickFile">选微信文件</button><button class="action" bindtap="pickImage">相册或拍照</button></view>
+      <view class="hint">每次 1 份。PDF 最多 60 页，支持 Word（DOC、DOCX）、JPG、JPEG、PNG 和 WebP。Excel、PowerPoint 请先导出为 PDF。</view>
+      <view wx:if="{{originalFilename}}" class="hint">原稿附件可沿用，选择文件可替换。<button wx:if="{{originalText}}" class="plain" bindtap="toggleOriginal">{{showOriginal ? '收起原附件文字' : '查看原附件文字'}}</button><view wx:if="{{showOriginal}}">{{originalText}}</view></view>
+      <view wx:if="{{attachmentName && !file}}" class="hint">请重新选择草稿中的附件。</view><button wx:if="{{file || attachmentName}}" class="plain" bindtap="remove">移除本次附件</button>
+    </view>
+    <view class="panel"><view class="field"><text class="label">标题</text><input class="input" data-key="title" value="{{form.title}}" bindinput="edit" maxlength="120" placeholder="给这次分享起个名字"/></view>
+      <block wx:if="{{type === '评价'}}">
+        <view class="field"><text class="label">供应商或产品名</text><input class="input" data-key="product" value="{{rating.product}}" bindinput="editRating" maxlength="120"/></view>
+        <view class="field"><text class="label">型号或版本</text><input class="input" data-key="version" value="{{rating.version}}" bindinput="editRating" maxlength="80"/></view>
+        <view class="field"><text class="label">实际使用场景</text><input class="input" data-key="scenario" value="{{rating.scenario}}" bindinput="editRating" maxlength="150"/></view>
+        <view class="field"><text class="label">实际使用月份</text><picker mode="date" fields="month" data-key="period" value="{{rating.period}}" bindchange="editRating"><view class="select">{{rating.period || '选择月份'}}　⌄</view></picker></view>
+        <view class="field"><text class="label">是否愿意再次选择？</text><radio-group data-key="wouldChoose" bindchange="editRating"><label><radio color="#345a41" value="yes" checked="{{rating.wouldChoose === true}}"/>愿意　</label><label><radio color="#345a41" value="no" checked="{{rating.wouldChoose === false}}"/>不愿意</label></radio-group></view>
+      </block>
+      <view wx:if="{{notesOpen || (!file && !attachmentName && !originalFilename && type !== '评价')}}" class="field"><text class="label">{{file || attachmentName || originalFilename ? '附件说明' : '正文'}}</text><textarea class="area" data-key="content" value="{{form.content}}" bindinput="edit" maxlength="30000" placeholder="写下做法、经验或使用说明"/></view>
+      <button class="native-detail" bindtap="toggleNotes">{{notesOpen ? '收起补充信息' : '补充摘要或说明'}}<text>选填</text></button>
+      <view wx:if="{{notesOpen}}" class="field"><text class="label">目录摘要</text><textarea class="area" data-key="summary" value="{{form.summary}}" bindinput="edit" maxlength="500" placeholder="未填写时，目录使用标题作为摘要"/></view>
+      <view class="field"><text class="label">内容权属</text><view class="native-options"><button wx:for="{{ownershipChoices}}" wx:key="key" bindtap="chooseOwner" data-key="{{item.key}}" disabled="{{originalEnterprise && item.key !== 'enterprise'}}" class="{{ownership === item.key ? 'chosen' : ''}}">{{item.label}}</button></view></view>
+      <block wx:if="{{ownership !== 'own'}}"><view class="field"><text class="label">内容来源</text><input class="input" data-key="source" value="{{form.source}}" bindinput="edit" maxlength="300"/></view><view class="field"><text class="label">权利主体</text><input class="input" data-key="rightsHolder" value="{{form.rightsHolder}}" bindinput="edit" maxlength="180"/></view></block>
+      <block wx:if="{{enterprise}}"><view class="field"><text class="label">企业授权代表会员编号</text><input class="input" data-key="representativeId" value="{{form.representativeId}}" bindinput="edit"/></view><view class="field"><text class="label">指定委员编号（含本人）</text><input class="input" data-key="designated" value="{{form.designated}}" bindinput="edit" placeholder="多个编号用逗号分隔"/></view></block>
+      <view wx:if="{{type === '技术' || type === '专利'}}" class="field"><text class="label">对接方式</text><input class="input" data-key="contact" value="{{form.contact}}" bindinput="edit"/></view>
+      <button class="native-detail" bindtap="toggleScope">共享设置<text>{{selected ? '指定会员' : '获准会员'}} · {{expiryDate || originalExpiry || '三年'}}</text></button>
+      <block wx:if="{{scopeOpen}}"><view class="spread field"><text>仅向指定会员开放</text><switch checked="{{selected}}" bindchange="selected" color="#345a41"/></view><input wx:if="{{selected}}" class="input" data-key="memberIds" value="{{form.memberIds}}" bindinput="edit" placeholder="指定会员编号，用逗号分隔"/><picker mode="date" value="{{expiryDate || originalExpiry}}" bindchange="expiry"><view class="select">授权截止　{{expiryDate || originalExpiry || '默认三年'}}</view></picker></block>
+    </view>
+    <checkbox-group bindchange="tick"><label class="check"><checkbox value="yes" checked="{{consent}}" color="#345a41"/><text>我确认内容权属，同意 AI 读取全文辅助审核，发布后向授权会员提供在线阅读和 AI 问答。</text></label></checkbox-group>
+    <view wx:if="{{error}}" class="error">{{error}}</view><button class="primary" disabled="{{!consent || busy}}" loading="{{busy}}" bindtap="submit">{{editId ? '修改并重新提交' : enterprise ? '提交企业确认' : '提交审核'}}</button>
+    <view class="spread"><text class="small">文字草稿保存在本机</text><button class="plain" disabled="{{busy}}" bindtap="discard">清除草稿</button></view>
+  </view>
+</view>

@@ -1,0 +1,3 @@
+<template name="silkSurface">
+  <image class="silk-surface" src="/assets/silk.webp" mode="aspectFill" webp="{{true}}" aria-hidden="true"/>
+</template>

@@ -1,0 +1,4 @@
+<resources>
+    <color name="icon_background">#ADD5A2</color>
+    <item type="mipmap" name="ic_launcher">@drawable/brand_art</item>
+</resources>

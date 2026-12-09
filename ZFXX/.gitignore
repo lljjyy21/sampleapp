@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.jks
+*.keystore
+project.private.config.json
+local.properties
+*.dump
+*.log

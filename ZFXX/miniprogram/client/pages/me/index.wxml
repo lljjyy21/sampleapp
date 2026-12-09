@@ -1,0 +1,19 @@
+<import src="../../lib/surface.wxml"/><template is="silkSurface"/>
+<member-gate wx:if="{{!user}}" bindsigned="refresh"/>
+<view wx:else class="wrap silk-page reference-page">
+  <view class="profile-row"><view class="avatar"><image src="/assets/ui-user.png"/></view><view><view class="row profile-name">{{user.name}}<image class="ico" src="/assets/ui-badge-check.png"/></view><view class="attribution">{{user.organization || '浙江省服装行业协会新生代共享联盟'}}</view></view></view>
+  <button class="balance-card" bindtap="records" data-kind="ledger"><image src="/assets/ui-coins.png"/><view><text>可用积分</text><text class="score">{{user.points}}</text></view><text class="card-link">积分明细　›</text></button>
+  <view class="statline"><button bindtap="records" data-kind="mine"><text>{{stats ? stats.shared : '—'}}</text>分享成果</button><button bindtap="records" data-kind="favorites"><text>{{stats && stats.saved !== null ? stats.saved : '—'}}</text>我的收藏</button><button bindtap="records" data-kind="feedback"><text>{{stats && stats.helpful !== null ? stats.helpful : '—'}}</text>有用反馈</button></view>
+  <view class="qualification"><view class="section-head"><view class="strong">共享资格</view><text class="type-tag">{{user.qualified ? '已获批' : user.cycleStatus === 'renewal' ? '待续期' : '待开通'}}</text></view><view class="hint">{{user.qualified ? '可用积分提问或解锁获授权的资料。' : user.cycleStatus === 'renewal' ? '请联系协会核对新周期名单并完成签约。' : '提交一项贡献，待内容发布后，由协会审批个人共享资格。'}}</view><button class="plain" bindtap="records" data-kind="mine">查贡献与审核进度　›</button></view>
+  <view class="paper-list menu-list">
+    <button class="menu-row" bindtap="records" data-kind="mine"><image src="/assets/ui-clipboard-list.png"/>我的贡献记录<text>›</text></button>
+    <button class="menu-row" bindtap="records" data-kind="favorites"><image src="/assets/ui-bookmark.png"/>我的收藏<text>›</text></button>
+    <button class="menu-row" bindtap="records" data-kind="agreements"><image src="/assets/ui-file-text.png"/>我的签约记录<text>›</text></button>
+    <button class="menu-row" bindtap="confirmLogin"><image src="/assets/ui-badge-check.png"/>确认 App 或网页登录<text>›</text></button>
+    <button wx:if="{{user.representative}}" class="menu-row" data-kind="confirmations" bindtap="records"><image src="/assets/ui-clipboard-list.png"/>企业授权确认<text>›</text></button>
+    <button wx:if="{{admin}}" class="menu-row" bindtap="admin"><image src="/assets/ui-layers.png"/>联盟管理<text>›</text></button>
+    <button class="menu-row" bindtap="toggleSettings"><image src="/assets/ui-settings.png"/>账号与设置<text>{{settingsOpen ? '⌄' : '›'}}</text></button>
+  </view>
+  <view wx:if="{{settingsOpen}}" class="panel"><view class="hint">会员编号　{{user.id}}</view><view class="small" wx:if="{{user.agreementVersion}}">本人已签版本　{{user.agreementVersion}}</view><button class="listbutton" data-kind="sessions" bindtap="records">登录会话　›</button><button class="listbutton" data-kind="agreement" bindtap="policy">会员使用协议　›</button><button class="listbutton" data-kind="privacy" bindtap="policy">隐私政策与联系方式　›</button><button class="secondary" bindtap="logout">退出登录</button></view>
+  <view wx:if="{{error}}" class="error">{{error}}</view>
+</view>

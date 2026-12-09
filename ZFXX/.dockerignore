@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!web/
+!web/**
+!server/
+!server/**
+server/**/__pycache__/
+server/**/test*.py
+**/*.pyc

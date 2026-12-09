@@ -1,0 +1,7 @@
+<import src="../../lib/surface.wxml"/><template is="silkSurface"/>
+<view class="wrap silk-page reference-page example-page">
+  <view class="row"><image class="ico" src="/assets/ui-file-text.png"/><text class="strong">公开示例</text><text class="type-tag">免费全文</text></view>
+  <view class="paper-list case-index"><button class="case-index-head" bindtap="toggleDirectory"><view class="strong">案例目录 · {{examples.length}} 篇</view><text>{{directoryOpen ? '收起' : '展开选读'}}</text></button><block wx:if="{{directoryOpen}}"><button class="case-index-row" wx:for="{{examples}}" wx:key="title" data-index="{{index}}" bindtap="choose"><view>{{item.title}}</view><text>{{index === selected ? '正在读' : '›'}}</text></button></block></view>
+  <view class="hero"><view class="title">{{item.title}}</view></view>
+  <view class="answer-paper"><view class="strong">{{item.question}}</view><view class="content answer-copy">{{item.answer}}</view><view class="hint source-note">来源　{{item.source}}</view></view>
+</view>

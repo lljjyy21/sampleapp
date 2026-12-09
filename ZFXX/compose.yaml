@@ -1,0 +1,62 @@
+name: zfxx
+
+services:
+  db:
+    image: postgres:16.16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      ZFXX_APP_PASSWORD: ${ZFXX_APP_PASSWORD:?set ZFXX_APP_PASSWORD}
+      POSTGRES_DB: zfxx
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/10-zfxx.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "zfxx"]
+      interval: 5s
+      timeout: 4s
+      start_period: 20s
+      retries: 15
+    networks: [data]
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ZFXX_ENV: production
+      ZFXX_MASTER_KEY: ${ZFXX_MASTER_KEY:?set ZFXX_MASTER_KEY}
+      POSTGRES_PASSWORD: ""
+      ZFXX_APP_PASSWORD: ""
+      ZFXX_DATABASE_URL: postgresql+psycopg://zfxx_app:${ZFXX_APP_PASSWORD}@db:5432/zfxx
+    depends_on:
+      db: {condition: service_healthy}
+    volumes:
+      - ./server/agreement.txt:/srv/zfxx/server/agreement.txt:ro
+      - ./server/privacy.txt:/srv/zfxx/server/privacy.txt:ro
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health',timeout=3).read()"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+    networks: [data, edge]
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      ZFXX_DOMAIN: ${ZFXX_DOMAIN:?set ZFXX_DOMAIN}
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls_data:/data
+      - tls_config:/config
+    depends_on:
+      app: {condition: service_healthy}
+    networks: [edge]
+networks:
+  data: {internal: true}
+  edge: {}
+volumes:
+  postgres_data: {}
+  tls_data: {}
+  tls_config: {}

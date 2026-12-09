@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>浙服新享 · USB 真机联调</title><style>
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color:#17352f;background:#f4f6f2;line-height:1.6}*{box-sizing:border-box}body{margin:0}main{max-width:40rem;margin:auto;padding:1.2rem 1rem 3rem}h1{font-size:1.75rem;line-height:1.25;margin:.5rem 0}h2{font-size:1.15rem;margin:0 0 .45rem}p{margin:.4rem 0}section{padding:1.1rem;margin:1rem 0;border:1px solid #ccd8cf;background:white;border-radius:12px}label{display:block;margin:.6rem 0}input[type=checkbox]{width:1.15rem;height:1.15rem;vertical-align:text-bottom}select,input[type=text]{width:100%;padding:.65rem;font:inherit}button,.link{display:inline-block;border:1px solid #27664f;border-radius:6px;padding:.58rem .9rem;margin:.35rem .3rem .1rem 0;background:#226449;color:white;font:inherit;cursor:pointer;text-decoration:none}button:disabled{opacity:.5;cursor:default}.quiet{background:white;color:#285440}pre{max-height:14rem;overflow:auto;white-space:pre-wrap;font:inherit}.code{font:700 1.7rem ui-monospace,monospace;letter-spacing:.12rem}summary{cursor:pointer}#message{background:#f9e6c7;padding:.6rem}.sub{font-size:.9rem;color:#52635b}[hidden]{display:none!important}</style></head>
+<body><main><h1>USB 真机联调</h1><p>本地使用三个虚构身份。微信上游由测试身份替代，AI 由本地样例规则替代。请只录入虚构资料。</p>
+<p id="message" role="status" hidden></p>
+<section><h2>试用手机号登录</h2><p>使用虚构手机号 19900008501（会员）、19900008502（管理员甲）或 19900008503（管理员乙）。打开会员页面，在顶部展开测试收件箱查看验证码与管理员动态口令。</p><a class="link" href="/index.html">进入手机号登录</a></section>
+<section id="current" hidden><h2>当前身份</h2><p id="currentName"></p><a class="link" href="/index.html">进入会员服务</a></section>
+<section id="begin"><h2>选择试用身份</h2><label>虚构成员<select id="identity"><option value="member">林一 · 会员</option><option value="admin-a">周甲 · 管理员甲</option><option value="admin-b">陈乙 · 管理员乙</option></select></label>
+<details><summary>阅读会员协议</summary><pre id="agreement"></pre></details><details><summary>阅读隐私政策</summary><pre id="privacy"></pre></details>
+<label><input id="trial" type="checkbox"> 我知道这是隔离联调，只使用虚构数据。</label>
+<label><input id="accept" type="checkbox"> 我已阅读并同意当前会员协议与隐私政策。</label>
+<button id="start" disabled>发起本机试用登录</button></section>
+<section id="review" hidden><h2>模拟小程序 · 确认本机登录</h2><p id="reviewInfo"></p><p id="display" class="code"></p><p class="sub">仅确认本人刚刚发起的设备请求。此页复用正式的设备确认和一次性领取流程。</p>
+<div id="mfa" hidden><button id="readOtp" class="quiet">查看测试认证器口令</button><output id="shownOtp"></output><label>输入六位测试动态口令<input id="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="off"></label></div>
+<button id="approve">确认此设备并进入</button><button id="cancel" class="quiet">取消本次登录</button></section>
+<section id="samplePanel" hidden><h2>虚构资料样例</h2><details><summary id="title"></summary><p id="sampleText"></p><p class="sub">受众为已获授权的会员，期限为三年，供审核、在线阅读和带来源问答。</p></details>
+<label><input type="checkbox" id="rights"> 我确认可提交整份虚构样例，授权 AI 辅助审核及审核通过后的会员共享。</label>
+<button id="submit" disabled>以当前身份提交待审样例</button></section>
+<section><h2>如何试用审核、问答与发分</h2><p>先以会员林一登录并提交样例，再切换到管理员甲，进入“我的 → 联盟管理”，依次审批资料与林一的共享资格。返回林一的会员服务，提问“晨星材料的室内验收需要几次测量？”可查看短引、来源和积分流水。</p><p>管理员甲可发起人工发分，切换管理员乙后复核。再次登录同一身份会沿用原有积分、资料和记录。</p>
+<details><summary>本地模型设置</summary><p>模型标识为 usb-evidence-v1 或 usb-evidence-v2，联调密钥为 USB-TEST-ONLY。此处只验证本地样例的证据、权限和计费，不接受正式服务商密钥。</p></details></section>
+</main><script src="/__handset/lab.js"></script></body></html>

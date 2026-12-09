@@ -1,0 +1,41 @@
+<import src="../../lib/surface.wxml"/>
+<template is="silkSurface"/>
+<member-gate wx:if="{{!user}}" bindsigned="refresh"/>
+<view wx:else class="wrap silk-page reference-page">
+  <block wx:if="{{pane !== 'answer'}}">
+    <view class="spread"><view class="brand"><image src="/assets/wordmark.png" mode="aspectFit"/><text>浙服新享</text></view><button class="points-chip" bindtap="points"><image src="/assets/ui-coins.png"/>{{user.points}} 积分</button></view>
+    <view class="attribution">浙江省服装行业协会新生代共享联盟</view>
+    <view class="ref-hero"><view class="title">有问题，就来这里找答案。</view><view class="subtitle">行业经验、真实案例与实用资料</view></view>
+    <view class="mode-switch"><button class="{{mode === 'ask' ? 'chosen' : ''}}" bindtap="switchMode" data-mode="ask"><image src="/assets/ui-sparkles.png"/>AI 问答</button><button class="{{mode === 'search' ? 'chosen' : ''}}" bindtap="switchMode" data-mode="search"><image src="/assets/ui-search.png"/>资料搜索</button></view>
+    <view class="ref-search"><image src="{{mode === 'ask' ? '/assets/ui-message-square.png' : '/assets/ui-search.png'}}"/><input value="{{query}}" maxlength="600" placeholder="{{mode === 'ask' ? '问问题、查经验…' : '输入资料标题或关键词…'}}" bindinput="change" bindconfirm="submit" confirm-type="search" disabled="{{asking}}"/><button aria-label="{{mode === 'ask' ? '提交问题' : '搜索资料'}}" class="go" bindtap="submit" loading="{{asking || loading}}" disabled="{{asking}}"><image src="/assets/ui-arrow-right.png"/></button></view>
+    <view class="search-hint">{{mode === 'ask' ? '有效回答 3 积分，资料不足时免费。' : '搜索目录和查看摘要免费。'}}</view>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <view class="qualification" wx:if="{{!user.qualified}}"><view class="strong">{{user.cycleStatus === 'renewal' ? '共享资格待续期' : '共享资格待开通'}}</view><view class="hint">目录和公开示例免费。贡献发布并获协会审批后，可提问或解锁全文。</view><view class="actions"><button class="action" bindtap="goShare">去投稿</button><button class="action" bindtap="progress">查贡献进度</button></view></view>
+    <view class="catalog-section">
+      <view class="section-head"><view class="heading">{{mode === 'search' ? (searched ? '搜索结果' : '共享资料目录') : '最近分享'}}</view><button wx:if="{{mode === 'ask' && recent.length}}" class="plain" bindtap="switchMode" data-mode="search">查看目录　›</button></view>
+      <view wx:if="{{loading}}" class="catalog-empty">正在读取已发布资料…</view>
+      <view wx:elif="{{!(mode === 'search' ? items.length : recent.length)}}" class="catalog-empty">{{error ? '资料目录暂未显示。' : searched ? '没有找到匹配的资料。可换个关键词，或阅读下方公开示例。' : '暂无对您开放的已发布资料，可先读下方公开示例。'}}</view>
+      <view wx:else class="paper-list"><view class="asset-row" wx:for="{{mode === 'search' ? items : recent}}" wx:key="id">
+        <view class="asset-top"><image src="/assets/ui-file-text.png"/><view class="strong">{{item.title}}</view><text class="type-tag">{{item.type}}</text></view>
+        <view class="asset-summary">{{item.summary}}</view>
+        <view class="row-actions"><button class="row-open" data-id="{{item.id}}" data-title="{{item.title}}" bindtap="read">{{item.unlocked ? '免费复阅' : '阅读全文'}}　›</button><button wx:if="{{user.qualified}}" class="plain" data-id="{{item.id}}" bindtap="favorite">收藏</button><button wx:if="{{item.type === '评价' && user.qualified}}" class="plain" data-id="{{item.id}}" bindtap="rating">评价汇总</button><button wx:if="{{(item.type === '技术' || item.type === '专利') && user.qualified}}" class="plain" data-id="{{item.id}}" bindtap="contact">免费联系</button></view>
+      </view></view>
+    </view>
+    <view class="section-head"><view class="heading">公开示例</view><text class="note">免费阅读全文</text></view>
+    <view class="paper-list"><button class="sample-row" wx:for="{{examples}}" wx:key="title" data-index="{{index}}" bindtap="example"><view class="sample-title">{{item.title}}</view><view class="sample-question">{{item.question}}</view><view wx:if="{{index === 0}}" class="sample-preview">{{item.preview}}</view><text class="chevron">›</text></button></view>
+  </block>
+  <block wx:else>
+    <view class="screen-title"><button bindtap="home" aria-label="返回首页"><image src="/assets/ui-arrow-left.png"/></button>AI 问答</view>
+    <view class="bubble">{{query}}</view>
+    <view wx:if="{{answer}}" class="answer-paper"><view class="section-head"><view class="row strong"><image class="ico" src="/assets/ui-sparkles.png"/>综合回答</view><view class="note">本次 {{fee || 0}} 积分</view></view><view class="content answer-copy">{{answer}}</view>
+      <view wx:if="{{sources.length}}" class="related"><view class="row strong"><image class="ico" src="/assets/ui-clipboard-list.png"/>参考资料（{{sources.length}}）</view><button class="source-row" wx:for="{{sources}}" wx:key="key" data-id="{{item.id}}" data-title="{{item.title}}" bindtap="read"><view><text class="strong">{{item.title}}</text><view class="hint">{{item.revision ? '第 '+item.revision+' 版　' : ''}}{{item.unlocked ? '已解锁 · 免费复阅' : '首次解锁 2 积分'}}</view></view><text>›</text></button></view>
+      <view wx:else class="actions"><button class="action" bindtap="example">看公开示例</button></view>
+      <button class="plain answer-more" data-mode="search" bindtap="switchMode">搜索更多资料　›</button>
+    </view>
+    <view wx:elif="{{reread}}" class="panel">继续查看需验证资料权限。<button class="action spacer" bindtap="ask">免费重新验证并查看</button></view>
+    <view wx:elif="{{asking}}" class="panel">正在查找已获授权的资料…</view>
+    <button wx:elif="{{error}}" class="secondary" bindtap="ask">重试本次提问</button>
+    <view wx:if="{{error}}" class="error">{{error}}</view>
+    <view class="ref-search follow"><input value="{{followup}}" bindinput="changeFollowup" bindconfirm="follow" maxlength="600" placeholder="继续追问…" disabled="{{asking}}"/><button aria-label="发送追问" class="go" bindtap="follow" loading="{{asking}}"><image src="/assets/ui-arrow-right.png"/></button></view>
+  </block>
+</view>

@@ -1,0 +1,64 @@
+.member-balance-card,
+.ledger-summary {
+  border: 1px solid #cfddc7;
+  border-radius: 18px;
+  color: #263f2c;
+  background: linear-gradient(112deg, #edf4e7, #e4efda 53%, #ccdfbb);
+}
+.member-balance-card { justify-content: space-between; gap: 5px; }
+.member-balance-card strong,
+.balance-number,
+.ledger-totals dd,
+.entry-amount,
+.metrics b,
+.points-chip { font-variant-numeric: lining-nums tabular-nums; }
+.member-balance-card strong { font-weight: 650; letter-spacing: -.025em; }
+.member-balance-card .balance-link { font-size: .85rem; font-weight: 500; color: #36533c; }
+.member-balance-card > .icon:last-child { width: 17px; height: 17px; color: #47614a; }
+.profile-id > div, .profile-menu .menu-row > span { min-width: 0; overflow-wrap: anywhere; }
+.avatar { flex: 0 0 auto; }
+.ledger-summary { position: relative; margin: 4px 0 0; padding: 20px 22px 16px; }
+.ledger-summary > span { font-size: .9rem; font-weight: 550; }
+.ledger-summary > .icon { position: absolute; right: 20px; top: 19px; width: 23px; height: 23px; color: #547457; }
+.ledger-summary .balance-number {
+  display: block;
+  margin: 3px 0 14px;
+  font-size: clamp(2.2rem, 11vw, 3rem);
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+.ledger-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding: 13px 0 0; border-top: 1px solid #b6c9ac; }
+.ledger-totals div { min-width: 0; }
+.ledger-totals dt { color: #4c634e; font-size: .8rem; }
+.ledger-totals dd { margin: 2px 0 0; font-size: 1.15rem; font-weight: 600; overflow-wrap: anywhere; }
+.ledger-history { margin-top: 23px; }
+.ledger-history h2 { margin: 0; color: #263d2a; font-size: 1.15rem; }
+.ledger-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ledger-filters { display: grid; grid-template-columns: repeat(3,1fr); margin: 9px 0 0; padding: 0; min-width: 0; border: 0; border-bottom: 1px solid #cfdbcf; }
+.ledger-filters label { display: grid; position: relative; place-items: center; margin: 0; min-height: 44px; }
+.ledger-filters input[type=radio] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ledger-filters span { display: grid; place-items: center; pointer-events: none; position: relative; min-width: 45px; min-height: 44px; color: #58695b; font-size: .91rem; }
+.ledger-filters input:checked + span { font-weight: 650; color: #2c5339; }
+.ledger-filters input:checked + span::after { content: ""; position: absolute; bottom: 0; width: 22px; height: 3px; border-radius: 3px; background: #3d6948; }
+.ledger-filters input:focus-visible + span { outline: 2px solid #476f4e; outline-offset: -2px; border-radius: 6px; }
+.ledger-day h3 { margin: 18px 0 6px; font-size: .85rem; color: #536456; font-weight: 550; }
+.ledger-day ul { margin: 0; padding: 0; list-style: none; border: 1px solid #d1dccf; border-radius: 14px; background: #fffffff5; }
+.ledger-entry { display: grid; grid-template-columns: 32px minmax(0,1fr) auto; align-items: center; gap: 10px; min-height: 64px; padding: 10px 14px; }
+.ledger-entry + .ledger-entry { border-top: 1px solid #e2e8df; }
+.ledger-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #f1f2ed; color: #576057; }
+.ledger-mark .icon { width: 15px; height: 15px; transform: rotate(45deg); }
+.ledger-entry.income .ledger-mark { background: #e9f2e6; color: #456849; }
+.ledger-entry.income .ledger-mark .icon { transform: rotate(225deg); }
+.ledger-copy strong { display: block; font-weight: 550; line-height: 1.5; overflow-wrap: anywhere; }
+.ledger-copy time { display: block; color: #59685b; font-size: .8rem; }
+.entry-amount { font-size: 1.06rem; font-weight: 650; white-space: nowrap; }
+.income .entry-amount { color: #345f3d; }
+.ledger-empty { margin: 18px 0; padding: 24px 12px; text-align: center; background: #fffdf8e8; border-radius: 14px; color: #546258; }
+.ledger-more { margin: 12px auto; display: block; padding: 8px 15px; min-height: 44px; }
+.ledger-more[hidden] { display: none; }
+@media (max-width: 355px) {
+  .ledger-summary { padding: 18px 16px 14px; }
+  .ledger-entry { gap: 7px; padding: 10px; }
+}

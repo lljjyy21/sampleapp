@@ -1,0 +1,3 @@
+.verify-tooling/
+project.private.config.json
+__pycache__/

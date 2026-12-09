@@ -1,0 +1,51 @@
+{
+  "pages": [
+    "pages/find/index",
+    "pages/example/index",
+    "pages/share/index",
+    "pages/me/index",
+    "pages/policy/index",
+    "pages/reader/index",
+    "pages/admin/index",
+    "pages/model/index",
+    "pages/records/index",
+    "pages/confirm/index"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "浙服新享",
+    "backgroundColor": "#f5f7f3"
+  },
+  "style": "v2",
+  "tabBar": {
+    "color": "#627165",
+    "selectedColor": "#224a35",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/find/index",
+        "text": "找答案",
+        "iconPath": "assets/find.png",
+        "selectedIconPath": "assets/find-on.png"
+      },
+      {
+        "pagePath": "pages/share/index",
+        "text": "去分享",
+        "iconPath": "assets/share.png",
+        "selectedIconPath": "assets/share-on.png"
+      },
+      {
+        "pagePath": "pages/me/index",
+        "text": "我的",
+        "iconPath": "assets/me.png",
+        "selectedIconPath": "assets/me-on.png"
+      }
+    ]
+  },
+  "usingComponents": {
+    "member-gate": "/components/gate/index"
+  },
+  "sitemapLocation": "sitemap.json"
+}

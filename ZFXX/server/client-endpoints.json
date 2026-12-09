@@ -1,0 +1,9 @@
+{
+  "productionOrigin": "",
+  "development": {
+    "androidOrigin": "http://127.0.0.1:8587",
+    "androidMemberOrigin": "http://127.0.0.1:8586",
+    "iosOrigin": "http://127.0.0.1:8586",
+    "miniprogramOrigin": "http://127.0.0.1:8586"
+  }
+}

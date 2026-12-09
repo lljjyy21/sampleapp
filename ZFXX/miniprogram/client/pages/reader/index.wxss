@@ -1,0 +1,1 @@
+.sheet{width:100%;margin:20rpx 0;background:white}.sheet canvas{display:block;width:100%;height:calc((100vw - 64rpx) * 1.42);max-height:1195px}.sheet canvas.zoom{width:160%;height:calc((100vw - 64rpx) * 2.272);max-height:1912px}

@@ -1,0 +1,2 @@
+# Keep delivered bytes unchanged so `sha256sum -c SHA256SUMS` verifies on every checkout.
+* -text
