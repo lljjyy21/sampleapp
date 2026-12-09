@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import base64
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,10 @@ PDF_LOCK = threading.RLock()  # PDFium is not thread-safe across documents.
 
 class FileProblem(ValueError):
     """An actionable, user-facing message selected by the parser."""
+
+
+class Busy(ValueError):
+    """All parser slots stayed occupied; the caller may retry shortly."""
 
 
 def _image(data, ext=None):
@@ -209,9 +214,16 @@ def _render_page(text: str, page: int, watermark: str, data: bytes | None = None
     mark = Image.new("RGBA", im.size)
     pen = ImageDraw.Draw(mark)
     label = str(watermark)[:80]
-    for y in range(140, HEIGHT - 60, 270):
-        for x in (40, 540):
-            pen.text((x, y), label, font=_font(20), fill=(60, 83, 66, 75))
+    mark_font = _font(20)
+    # Space repeats by the measured label width; long labels alternate sides instead of overlapping.
+    width = int(pen.textlength(label, font=mark_font))
+    step = max(500, width + 60)
+    for row, y in enumerate(range(140, HEIGHT - 60, 270)):
+        starts = list(range(40, WIDTH - 40, step))
+        if len(starts) == 1 and row % 2:
+            starts = [max(40, WIDTH - 40 - width)]
+        for x in starts:
+            pen.text((x, y), label, font=mark_font, fill=(60, 83, 66, 75))
     im.paste(mark, mask=mark.getchannel("A"))
     ImageDraw.Draw(im).text((56, HEIGHT - 52), f"{page} / {count}　·　浙服新享　{label}", font=_font(18), fill="#4b5d50")
     buf = io.BytesIO()
@@ -224,7 +236,7 @@ _slots = threading.BoundedSemaphore(3)
 
 def _worker(operation, text="", data=None, filename="", page=0, watermark=""):
     if not _slots.acquire(timeout=5):
-        raise ValueError("图文服务繁忙，请稍后重试")
+        raise Busy("图文服务繁忙，请稍后重试")
     try:
         # Never pass database credentials, session keys or provider tokens to document parsers.
         names = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG",
@@ -257,9 +269,20 @@ def extract(data: bytes, filename: str) -> str:
         raise FileProblem("文件解析超时，请缩小图片或拆分文档后重试。") from None
 
 
+_pdf_pages = {}
+
+
 def page_count(text: str, data: bytes | None = None, filename: str = "") -> int:
     if data and Path(filename).suffix.lower() == ".pdf":
-        return int(_worker("count",data=data,filename=filename))
+        # Every page view asks for the count; remember it per file instead of starting a parser each time.
+        key = hashlib.sha256(data).digest()
+        count = _pdf_pages.get(key)
+        if count is None:
+            count = int(_worker("count",data=data,filename=filename))
+            if len(_pdf_pages) >= 2048:
+                _pdf_pages.clear()
+            _pdf_pages[key] = count
+        return count
     return _page_count(text,data,filename)
 
 

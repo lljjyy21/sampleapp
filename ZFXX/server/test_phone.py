@@ -136,6 +136,18 @@ class PhoneLogin(unittest.TestCase):
             self.assertFalse(c.scalar(select(d.phone_challenges.c.sent)
                          .where(d.phone_challenges.c.phone_hash==auth.sealed_hash("sms-destination:"+active["phone"]))))
 
+    def test_unlisted_numbers_do_not_use_daily_budget(self):
+        _,member=self.base()
+        with d.transaction() as c:
+            c.execute(delete(d.limits).where(d.limits.c.id==auth.sealed_hash("rate:sms-send-total")))
+        with patch.dict(os.environ,{"ZFXX_SMS_DAILY_LIMIT":"1"}):
+            for index in range(3):
+                self.sent(dict(member,phone=f"1887766{index:04d}"))
+            self.sent(member)
+            self.assertIn(member["phone"],self.inbox)
+            _,other=self.base()
+            self.post("auth/phone/send",other,status=429)
+
     def test_combined_wechat_binding_conflict_and_phone_only(self):
         mid,body=self.base()
         wx={"X-ZFXX-Client":"wechat"}

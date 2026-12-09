@@ -316,12 +316,11 @@ def ask(body:dict,req:Request):
         prior=previous(c,m,rid,qhash)
         if prior:
             return prior
+    limit("ask:"+m.id,40,300)
     with d.engine.connect() as c:
         m=member(c,req,qualified=True)
         docs=retrieve(c,m,q)
         cfg=settings(c) if docs else None
-    if docs:
-        limit("ask:"+m.id,40,300)
     output=answer_with_evidence(cfg,q,docs) if docs else None
     with d.transaction() as c:
         m=member(c,req,qualified=True,lock=True)

@@ -123,7 +123,6 @@ def send_code(body:dict, req:Request):
     auth.limit("sms-send-ip:"+auth.ip(req), 30, 600)
     auth.limit("sms-cooldown:"+phone_hash, 1, RESEND)
     auth.limit("sms-send-day:"+phone_hash, 8, 86400)
-    auth.limit("sms-send-total", int(os.getenv("ZFXX_SMS_DAILY_LIMIT","1000")), 86400)
     challenge = secrets.token_urlsafe(32)
     challenge_hash = auth.sha(challenge)
     code = f"{secrets.randbelow(1000000):06d}"
@@ -145,6 +144,8 @@ def send_code(body:dict, req:Request):
             c.execute(d.phone_decoys.insert().values(id=challenge_hash,phone_hash=phone_hash,
                                                      expires=expires,attempts=0,channel=tag))
     if eligible:
+        # Requests for unlisted numbers send nothing, so they must not be able to use up this budget.
+        auth.limit("sms-send-total", int(os.getenv("ZFXX_SMS_DAILY_LIMIT","1000")), 86400)
         sender(number,code)
         with d.transaction() as c:
             # Acquire the same member lock used for replacement and redemption.

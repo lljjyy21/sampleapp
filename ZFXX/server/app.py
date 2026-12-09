@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, auth, db as d, feedback, gateway, library, phone, wechat_transfer
+from . import admin, auth, content, db as d, feedback, gateway, library, phone, wechat_transfer
 
 @asynccontextmanager
 async def lifespan(app):
@@ -31,6 +31,10 @@ async def invalid(request,exc):
 @app.exception_handler(IntegrityError)
 async def conflict(request,exc):
     return JSONResponse({"error":"数据已更新，请刷新后重试。"},status_code=409)
+
+@app.exception_handler(content.Busy)
+async def busy(request,exc):
+    return JSONResponse({"error":"图文服务繁忙，请稍后重试。"},status_code=503,headers={"Retry-After":"3"})
 
 @app.exception_handler(Exception)
 async def unexpected(request,exc):

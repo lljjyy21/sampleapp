@@ -3,7 +3,7 @@ const { chromium, request } = require('playwright');
 const assert = require('node:assert/strict');
 (async () => {
   const env = process.env;
-  const browser = await chromium.launch({headless:true, ...(env.ZFXX_BROWSER?{executablePath:env.ZFXX_BROWSER}:{})});
+  const browser = await chromium.launch({headless:true, ...(env.ZFXX_BROWSER&&env.ZFXX_BROWSER!=='chromium'?{executablePath:env.ZFXX_BROWSER}:{})});
   try {
     const users = await Promise.all([browser.newContext({viewport:{width:390,height:844}}),browser.newContext({viewport:{width:1280,height:900}})]);
     const pages = await Promise.all(users.map(c => c.newPage()));

@@ -94,7 +94,7 @@ def store(c,m,body,text,filename="",data=b"",source_text="",existing=None):
     stamp=d.now()
     try:
         expires=int(body.get("expiresAt") or d.three_years(stamp))
-    except (TypeError,ValueError):
+    except (TypeError,ValueError,OverflowError):
         fail(422,"授权截止日期格式错误。")
     if not stamp<expires<=d.three_years(stamp)+86400:
         fail(422,"授权期限须在未来三年内。")
@@ -314,6 +314,8 @@ def parse_upload(file,filename):
         source_text=content.extract(data,filename)
     except content.FileProblem as exc:
         fail(422,str(exc))
+    except content.Busy:
+        raise
     except Exception:
         fail(422,"无法读取文件，请检查格式、清晰度及文字识别服务。")
     return filename,data,source_text
