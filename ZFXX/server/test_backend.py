@@ -108,6 +108,42 @@ class BackendIntegration(unittest.TestCase):
         with patch("server.auth.wechat",return_value=(None,mid)):
             self.assertEqual(self.post("auth/wechat",{},dict(b,code=d.uid(),phoneCode=""))["user"]["points"],100)
 
+    def test_16_no_self_dealing_search_and_submission_limits(self):
+        first,adm=self.login("admin","review qualify grant")
+        second,other=self.login("admin","review qualify grant")
+        reader,h=self.login()
+        word="仅正文可见的暗号"+d.uid()[:8]
+        def entry(title,body):
+            return dict(title=title,summary="公开摘要",type="资料",content=body,consent=True)
+        own=self.post("assets",adm,entry("审核员本人投稿","审核员本人的正文"+d.uid()))["id"]
+        self.post(f"admin/assets/{own}/review",adm,{"approve":True},403)
+        self.post(f"admin/assets/{own}/review",adm,{"approve":False,"reason":"本人退回"},403)
+        self.post(f"admin/assets/{own}/review",other,{"approve":True})
+        self.post(f"admin/members/{first}/qualify",adm,{"qualified":True},403)
+        self.post(f"admin/members/{first}/qualify",other,{"qualified":True})
+        self.post("admin/grants",adm,dict(memberId=first,amount=5,reason="本人申请"),403)
+        grant=self.post("admin/grants",adm,dict(memberId=second,amount=5,reason="同事申请"))["id"]
+        self.post(f"admin/grants/{grant}/approve",other,None,403)
+        with d.engine.connect() as c:
+            self.assertEqual(d.current_member(c,second).points,100)
+        # Locked body text is not a search oracle; title, summary and unlocked text still match.
+        mine=self.post("assets",h,entry("读者入门贡献","读者正文"+d.uid()))["id"]
+        self.post(f"admin/assets/{mine}/review",adm,{"approve":True})
+        self.post(f"admin/members/{reader}/qualify",adm,{"qualified":True})
+        locked=self.post("assets",adm,entry("带暗号的资料",word+"，后面是付费正文。"))["id"]
+        self.post(f"admin/assets/{locked}/review",other,{"approve":True})
+        def found(q):
+            return [x["id"] for x in self.client.get("/api/assets",params={"q":q},headers=h).json()["items"]]
+        self.assertEqual(found(word),[])
+        self.assertEqual(found("带暗号的资料"),[locked])
+        self.post(f"assets/{locked}/unlock",h,{"confirmed":True})
+        self.assertEqual(found(word),[locked])
+        _,busy=self.login()
+        with patch("server.library.PENDING_LIMIT",2):
+            for index in range(2):
+                self.post("assets",busy,entry(f"待审{index}","待审正文"+d.uid()))
+            self.post("assets",busy,entry("超出上限","待审正文"+d.uid()),429)
+
     def test_02_admin_mfa_cookie(self):
         mid,b=self.roster("reviewer","review")
         with d.engine.connect() as c:

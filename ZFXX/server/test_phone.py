@@ -148,6 +148,13 @@ class PhoneLogin(unittest.TestCase):
             _,other=self.base()
             self.post("auth/phone/send",other,status=429)
 
+    def test_guesses_without_the_challenge_do_not_lock_the_owner_out(self):
+        _,member=self.base()
+        real=self.sent(member)
+        for _ in range(31):
+            self.post("auth/phone/login",dict(real,challengeId=d.uid(),code="000000"),status=410)
+        self.post("auth/phone/login",real)
+
     def test_combined_wechat_binding_conflict_and_phone_only(self):
         mid,body=self.base()
         wx={"X-ZFXX-Client":"wechat"}

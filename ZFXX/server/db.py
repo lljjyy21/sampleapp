@@ -4,7 +4,7 @@ import secrets
 import tempfile
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -17,7 +17,10 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.pool import NullPool
 
 ROOT = Path(__file__).resolve().parent
-PROD = os.getenv("ZFXX_ENV", "local").lower() == "production"
+if not os.getenv("ZFXX_ENV", "").strip():
+    # An unset mode used to mean local: SQLite, test agreement text and no HTTPS requirement.
+    raise RuntimeError("请设置 ZFXX_ENV：服务器为 production，开发与测试为 local。")
+PROD = os.environ["ZFXX_ENV"].strip().lower() == "production"
 DATA = Path(os.getenv("ZFXX_DATA_DIR", Path.home() / ".zfxx")).resolve()
 DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
 URL = os.getenv("ZFXX_DATABASE_URL") or f"sqlite:///{(DATA / 'zfxx.db').as_posix()}"
@@ -151,6 +154,10 @@ def uid():
 
 def now():
     return int(time.time())
+
+def stamp_text():
+    """Beijing time for marks that people read."""
+    return datetime.fromtimestamp(now(), timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
 
 def three_years(start):
     date = datetime.fromtimestamp(start, timezone.utc)

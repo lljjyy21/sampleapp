@@ -211,7 +211,8 @@ def login(body:dict, req:Request):
     if wx_code and tag!="wechat":
         auth.fail(422,"请在微信小程序验证微信身份。")
     auth.limit("sms-login-ip:"+auth.ip(req),120,300)
-    auth.limit("sms-login-phone:"+number,30,300)
+    # Keyed by the challenge so that guesses made without it cannot lock the number's owner out.
+    auth.limit("sms-login-challenge:"+auth.sha(challenge),30,300)
     check_attempt(challenge,number,code,tag,doc)
     if wx_code:
         appid = auth.configured_appid()

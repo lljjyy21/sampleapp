@@ -151,6 +151,8 @@ def review(asset_id:str,body:dict,req:Request):
     with d.transaction() as c:
         reviewer=member(c,req,"review")
         a=asset(c,asset_id,True)
+        if a.owner==reviewer.id:
+            fail(403,"本人提交的成果须由另一位审核人员办理。")
         check_revision(body,a,required=a.revision>1)
         if a.status!="pending" or (a.enterprise and not a.rep_confirmed):
             fail(409,"贡献状态已变更或企业授权尚未确认。")
@@ -180,6 +182,8 @@ def qualify(target:str,body:dict,req:Request):
         m=d.current_member(c,target,True)
         if not m or not m.active:
             fail(404,"名单成员不存在或已停用。")
+        if approved and m.id==admin.id:
+            fail(403,"本人的共享资格须由另一位资格管理员确认。")
         if approved:
             if m.cycle_end<=d.now() or not m.agreement_hash:
                 fail(409,"会员尚未签约或处于待续期。")
@@ -212,6 +216,8 @@ def propose_grant(body:dict,req:Request):
                 if previous.payload_hash!=payload_hash:
                     fail(409,"请求标识已用于其他发放申请。")
                 return {"id":previous.grant_id,"status":previous.status}
+        if target==m.id:
+            fail(403,"不能为本人申请发分。")
         recipient=d.current_member(c,target)
         if not recipient or not recipient.active or not recipient.agreement_hash:
             fail(409,"仅可向已实名签约的有效会员发分。")
@@ -240,7 +246,7 @@ def approve_grant(grant_id:str,req:Request):
         g=d.one(c,select(d.grants).where(d.grants.c.id==grant_id).with_for_update())
         if not g:
             fail(404,"发放申请不存在。")
-        if m.id==g.creator:
+        if m.id==g.creator or m.id==g.member_id:
             fail(403,"须由另一位有发分权限的管理员复核。")
         if g.status=="approved":
             return {"status":"approved"}

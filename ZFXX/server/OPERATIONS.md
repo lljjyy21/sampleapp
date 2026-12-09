@@ -14,7 +14,7 @@ python -m uvicorn server.app:app --host 127.0.0.1 --port 8080
 
 | 环境变量 | 用途 |
 |---|---|
-| `ZFXX_ENV` | 设置 `production` 开启生产部署检查。 |
+| `ZFXX_ENV` | 必填。服务器设置 `production` 开启生产部署检查，开发与测试设置 `local`。未设置时服务拒绝启动。 |
 | `ZFXX_DATABASE_URL` | 生产环境使用 `postgresql+psycopg://用户名:密码@主机:5432/库名`。本地可省略，使用 SQLite。 |
 | `ZFXX_DATA_DIR` | 本地配置、SQLite 和开发主密钥目录。默认在当前账号的 `.zfxx`。限制操作系统访问权限。 |
 | `ZFXX_MASTER_KEY` | Fernet 主密钥，通过部署密钥管理服务注入。主密钥和数据库分别备份；恢复时使用同一密钥。 |

@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy import and_, delete, exists, func, or_, select, update
 
 from . import content, db as d
-from .auth import clean, fail, member, points, public_member
+from .auth import clean, fail, limit, member, points, public_member
 
 router=APIRouter(prefix="/api")
 RATES={"资料":10,"经验":10,"评价":5,"技术":30,"专利":30}
@@ -69,9 +69,18 @@ def ids(value):
         fail(422,"委员名单格式错误。")
     return sorted(set(value))
 
+PENDING_LIMIT=30
+
+def throttle(m):
+    # Parsing and OCR are the costly steps, so count the request before they start.
+    limit("submit:"+m.id,60,3600)
+
 def store(c,m,body,text,filename="",data=b"",source_text="",existing=None):
     if body.get("consent") is not True:
         fail(403,"请确认提交权属及 AI 审核、共享用途。")
+    if not existing and c.scalar(select(func.count()).select_from(d.assets).where(
+            d.assets.c.owner==m.id,d.assets.c.status=="pending"))>=PENDING_LIMIT:
+        fail(429,f"待审核的投稿已达 {PENDING_LIMIT} 份，请等审核后再提交。")
     title=clean(body.get("title"),180,"标题")
     summary=clean(body.get("summary"),2000,"摘要")
     kind=body.get("type")
@@ -152,7 +161,9 @@ def search(req:Request,q:str=""):
         if q:
             matches=[d.assets.c.title.contains(q,autoescape=True),d.assets.c.summary.contains(q,autoescape=True)]
             if public_member(m)["qualified"]:
-                matches.append(d.assets.c.content.contains(q,autoescape=True))
+                # Matching locked text would reveal it without the unlock charge.
+                readable=or_(d.assets.c.owner==m.id,unlocked_for(m).element)
+                matches.append(and_(readable,d.assets.c.content.contains(q,autoescape=True)))
             stmt=stmt.where(or_(*matches))
         rows=c.execute(stmt.order_by(d.assets.c.created.desc()).limit(200)).mappings()
         return {"items":[dict(**pack(a),unlocked=a.unlocked) for a in rows]}
@@ -245,8 +256,10 @@ def revise_file(asset_id:str,req:Request,file:UploadFile=File(...),metadata:str=
     if not isinstance(fields,dict):
         fail(422,"修改字段格式无效。")
     with d.engine.connect() as c:
-        a=returned_asset(c,member(c,req),asset_id)
+        author=member(c,req)
+        a=returned_asset(c,author,asset_id)
         check_revision(fields,a)
+        throttle(author)
         if fields.get("consent") is not True:
             fail(403,"请重新确认修改稿及新附件的使用授权。")
     return resubmit(asset_id,req,fields,parse_upload(file,filename))
@@ -282,6 +295,8 @@ def confirm(asset_id:str,body:dict,req:Request):
 
 @router.post("/assets")
 def submit(body:dict,req:Request):
+    with d.engine.connect() as c:
+        throttle(member(c,req))
     with d.transaction() as c:
         return store(c,member(c,req),body,body.get("content"))
 
@@ -293,9 +308,10 @@ def upload(req:Request,file:UploadFile=File(...),title:str=Form(...),summary:str
            expiresAt:str=Form(""),filename:str=Form(""),contentText:str=Form("",alias="content"),rating:str=Form("")):
     body=locals().copy()
     with d.engine.connect() as c:
-        member(c,req)
+        uploader=member(c,req)
     if not consent:
         fail(403,"请确认文件权属及 AI 审核、共享用途。")
+    throttle(uploader)
     filename,data,source_text=parse_upload(file,filename)
     description=clean(contentText,180000,"补充说明",False)
     text=description+"\n\n"+source_text if description else source_text
@@ -337,7 +353,7 @@ def pages(a):
 def page_image(a,page,m):
     if not 1<=page<=pages(a):
         fail(404,"页码超出范围。")
-    data=content.render_page(a.content,page,f"{m.name} · 会员 {m.id} · {d.now()}",a.original or None,a.filename)
+    data=content.render_page(a.content,page,f"{m.name} · 会员 {m.id} · {d.stamp_text()}",a.original or None,a.filename)
     return Response(data,media_type="image/png",headers={"Cache-Control":"private, no-store",
                                                       "X-Content-Type-Options":"nosniff"})
 
