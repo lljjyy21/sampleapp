@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi
+import rules, vi, auth
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -47,6 +47,18 @@ def load_config():
 
 def configured():
     return bool(CONFIG) and not CONFIG.get('broken')
+
+
+def login_cfg():
+    return (CONFIG or {}).get('login') or {'on': False, 'sms': {'provider': 'host'}}
+
+
+def login_on():
+    return configured() and bool(login_cfg().get('on'))
+
+
+def get_auth():
+    return auth.Auth(lib_root('项目库'), login_cfg().get('sms'))
 
 
 def default_base():
@@ -249,7 +261,8 @@ def setup(body):
         except OSError as e:
             raise Refuse('%s的位置无法使用（%s）：%s' % (lib, path, e.strerror or e))
     cfg = {'dirs': dirs, 'company': (body.get('company') or '').strip() or vi.load_vi()['company'],
-           'edit_key': (body.get('edit_key') or '').strip(), 'port': (CONFIG or {}).get('port', 8765)}
+           'edit_key': (body.get('edit_key') or '').strip(), 'port': (CONFIG or {}).get('port', 8765),
+           'login': login_cfg()}
     template = os.path.join(dirs['模板库'], '标书模板', '新版VI标准模板.docx')
     if not os.path.exists(template):
         vi.make_template(template, {'company': cfg['company']})
@@ -270,9 +283,12 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     # -- 应答 --
-    def send_json(self, data, code=200):
+    def send_json(self, data, code=200, cookie=None):
         raw = json.dumps(data, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
+        if cookie is not None:
+            self.send_header('Set-Cookie', 'bid_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d' % (
+                cookie, auth.SESSION_DAYS * 86400 if cookie else 0))
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(raw)))
         self.send_header('Cache-Control', 'no-store')
@@ -296,13 +312,31 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(f, self.wfile, 1 << 20)
 
     # -- 请求 --
+    def token(self):
+        m = re.search(r'(?:^|;\s*)bid_session=([\w\-]+)', self.headers.get('Cookie', ''))
+        return m.group(1) if m else ''
+
+    def me(self):
+        return get_auth().person(self.token()) if login_on() else None
+
     def who(self):
+        if login_on():   # 开启登录后，姓名只认登录的人，页面上填的不算
+            p = self.me()
+            return p['name'] if p else ''
         return unquote(self.headers.get('X-User', '')).strip()[:30]
+
+    def host_only(self):
+        if not self.is_host():
+            raise Refuse('这项设置只能在主机上操作（在主机的浏览器里打开 http://127.0.0.1 这个地址）。', 403)
 
     def is_host(self):
         return self.client_address[0] in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
 
     def may_edit(self):
+        if login_on():
+            if not self.who():
+                raise Refuse('请先用手机号登录（页面右上角）', 401)
+            return
         if not self.who():
             raise Refuse('请先在页面右上角填写你的姓名', 401)
         key = (CONFIG or {}).get('edit_key')
@@ -366,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(str(e), e.code)
         except rules.RuleError as e:
             self.fail(str(e), 422)
+        except auth.AuthError as e:
+            self.fail(str(e), 400)
         except ValueError as e:
             self.fail(str(e), 400)
         except (BrokenPipeError, ConnectionResetError):
@@ -415,7 +451,13 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.2'})
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.3', 'login': self.login_state()})
+        elif path == '/api/login/admin':
+            self.host_only()
+            a, sms = get_auth(), dict(login_cfg().get('sms') or {})
+            sms['has_secret'] = bool(sms.pop('access_key_secret', ''))
+            self.send_json({'on': login_on(), 'sms': sms, 'pending': a.pending(),
+                            'roster': [{'phone': k, 'name': v['name']} for k, v in sorted(a.roster().items(), key=lambda x: x[1]['name'])]})
         elif path == '/api/vi':
             self.send_json(vi.load_vi())
         elif path == '/api/list':
@@ -436,6 +478,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise Refuse('库的位置只能在主机上设置（在主机的浏览器里打开 http://127.0.0.1 这个地址）。', 403)
             setup(self.body_json())
             return self.send_json({'ok': True})
+        if path.startswith('/api/login/') or path == '/api/logout':
+            return self.login_post(path)
         self.may_edit()
         who = self.who()
         if path == '/api/mkdir':
@@ -490,6 +534,57 @@ class Handler(BaseHTTPRequestHandler):
             self.unify(q, who)
         else:
             raise Refuse('没有这个地址', 404)
+
+    def login_state(self):
+        if not configured():
+            return {'on': False, 'me': None}
+        me = self.me()
+        return {'on': login_on(), 'provider': (login_cfg().get('sms') or {}).get('provider', 'host'),
+                'me': {'name': me['name'], 'phone': auth.mask(me['phone'])} if me else None}
+
+    def login_post(self, path):
+        b, a = self.body_json(), get_auth()
+        if path == '/api/login/code':
+            if not login_on():
+                raise Refuse('尚未开启登录')
+            how = a.send_code(b.get('phone'))
+            if how == 'host':
+                sys.stdout.write('验证码（请告知本人）：%s  %s\n' % (b.get('phone'), a.pending() and next(
+                    (x['code'] for x in a.pending() if x['phone'] == (b.get('phone') or '').strip()), '')))
+                sys.stdout.flush()
+            return self.send_json({'ok': True, 'provider': how})
+        if path == '/api/login/verify':
+            if not login_on():
+                raise Refuse('尚未开启登录')
+            token = a.verify(b.get('phone'), b.get('code'))
+            return self.send_json({'ok': True, 'me': a.person(token)['name']}, cookie=token)
+        if path == '/api/logout':
+            a.logout(self.token())
+            return self.send_json({'ok': True}, cookie='')
+        self.host_only()
+        if path == '/api/login/person':
+            a.add_person(b.get('phone'), b.get('name'))
+        elif path == '/api/login/remove':
+            a.remove_person(b.get('phone'))
+        elif path == '/api/login/config':
+            cfg = dict(CONFIG)
+            old = login_cfg().get('sms') or {}
+            sms = {'provider': 'aliyun' if b.get('provider') == 'aliyun' else 'host'}
+            if sms['provider'] == 'aliyun':
+                for k in ('access_key_id', 'sign_name', 'template_code'):
+                    sms[k] = (b.get(k) or '').strip()
+                sms['access_key_secret'] = (b.get('access_key_secret') or '').strip() or old.get('access_key_secret', '')
+                if not all(sms.values()):
+                    raise Refuse('用阿里云短信需要填齐 AccessKey ID、AccessKey Secret、短信签名和模板编号')
+            if b.get('on') and not a.roster():
+                raise Refuse('请先在人员名单里至少加一个人，再开启登录')
+            cfg['login'] = {'on': bool(b.get('on')), 'sms': sms}
+            with LOCK:
+                save_json(CONFIG_PATH, cfg)
+                load_config()
+        else:
+            raise Refuse('没有这个地址', 404)
+        self.send_json({'ok': True})
 
     def save_meta(self, lib, rel, data):
         with LOCK:

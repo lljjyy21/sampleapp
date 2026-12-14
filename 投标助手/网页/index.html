@@ -51,7 +51,7 @@ dialog::backdrop{background:rgba(51,50,53,.45)}
 <header><div class="bar">
   <div class="brand"><b>▍</b>PROGEN 投标助手</div>
   <nav id="nav"></nav>
-  <div class="me"><span>我是</span><input id="who" placeholder="你的姓名" aria-label="你的姓名"><input id="key" type="password" placeholder="编辑口令" aria-label="编辑口令" hidden></div>
+  <div class="me"><span id="meText">我是</span><input id="who" placeholder="你的姓名" aria-label="你的姓名"><input id="key" type="password" placeholder="编辑口令" aria-label="编辑口令" hidden><button id="loginBtn" hidden>手机号登录</button><button id="logoutBtn" class="ghost" hidden>退出</button></div>
 </div></header>
 <main id="main"></main>
 <dialog id="dlg"></dialog>
@@ -75,7 +75,8 @@ async function api(method,path,params,body){
   if(!res.ok){const e=Error(data.error||'操作失败');e.code=res.status;throw e;}
   return data;
 }
-const guard=fn=>async(...a)=>{try{await fn(...a);}catch(e){notice(e.message,true);if(e.code===409&&project)openProject(project.id).catch(()=>{});}};
+const guard=fn=>async(...a)=>{try{await fn(...a);}catch(e){notice(e.message,true);if(e.code===409&&project)openProject(project.id).catch(()=>{});if(e.code===401&&state.login&&state.login.on)showLogin();}};
+const myName=()=>state.login&&state.login.on?(state.login.me?state.login.me.name:''):$('who').value.trim();
 const fileUrl=(lib,path,dl)=>'/api/file?'+new URLSearchParams({lib,path,...(dl?{dl:1}:{})});
 const fileLink=f=>f?`<a href="${fileUrl(f.lib,f.path)}" target="_blank" rel="noopener">${h(f.name)}</a>`:'';
 const size=n=>n>1<<20?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
@@ -92,13 +93,37 @@ async function boot(){
   $('who').value=localStorage.getItem('bid-who')||'';
   $('who').onchange=()=>localStorage.setItem('bid-who',$('who').value.trim());
   state=await api('GET','/api/state');
-  $('key').hidden=!state.need_key;
   if(!state.configured)tab='settings';
+  $('loginBtn').onclick=showLogin;
+  $('logoutBtn').onclick=guard(async()=>{await api('POST','/api/logout',null,{});await refreshState();notice('已退出');});
   render();
+}
+async function refreshState(){state=await api('GET','/api/state');render();}
+function drawMe(){
+  const on=state.login&&state.login.on,me=on&&state.login.me;
+  $('who').hidden=on;$('key').hidden=on||!state.need_key;
+  $('meText').textContent=on?(me?me.name+'（'+me.phone+'）':'未登录，只能查看'):'我是';
+  $('loginBtn').hidden=!on||!!me;$('logoutBtn').hidden=!me;
+}
+// ---------- 手机号 + 验证码登录 ----------
+function showLogin(){
+  const d=dialog(`<h2>手机号登录</h2><p class="muted">只有管理员加进人员名单的手机号可以登录。登录后 30 天内这台电脑不用再登。</p>
+   <p><label>手机号<input id="lp" inputmode="numeric" maxlength="11" size="14" autocomplete="tel"></label> <button id="lsend" type="button" style="margin-top:20px">获取验证码</button></p>
+   <p><label>验证码<input id="lc" inputmode="numeric" maxlength="6" size="8" autocomplete="one-time-code"></label> <button id="lgo" type="button" style="margin-top:20px">登录</button> <button id="lx" type="button" class="ghost">取消</button></p>
+   <p id="lmsg" class="muted"></p>`);
+  let t=null;
+  $('lsend').onclick=guard(async()=>{
+    const r=await api('POST','/api/login/code',null,{phone:$('lp').value.trim()});
+    $('lmsg').textContent=r.provider==='host'?'验证码已生成。请向管理员索取（显示在主机的“设置”页和主机窗口里），5 分钟内有效。':'验证码已发到手机，5 分钟内有效。';
+    let n=60;$('lsend').disabled=true;clearInterval(t);t=setInterval(()=>{if(!$('lsend'))return clearInterval(t);$('lsend').textContent=--n>0?n+' 秒后可重发':'获取验证码';if(n<=0){$('lsend').disabled=false;clearInterval(t);}},1000);
+    $('lc').focus();});
+  $('lgo').onclick=guard(async()=>{await api('POST','/api/login/verify',null,{phone:$('lp').value.trim(),code:$('lc').value.trim()});clearInterval(t);d.close();await refreshState();notice('已登录');});
+  $('lx').onclick=()=>{clearInterval(t);d.close();};
 }
 function render(){
   clearInterval(timer);
   $('main').onclick=null;
+  drawMe();
   $('nav').innerHTML=TABS.map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'on':''}" ${!state.configured&&k!=='settings'?'disabled':''}>${n}</button>`).join('');
   ({projects:project?showProject:showProjects,vi:showVi,settings:showSettings}[tab]||showLib)();
 }
@@ -124,6 +149,7 @@ async function showSettings(){
   <section><h2>其他电脑怎么用</h2>
    <p>同一局域网内的电脑不用安装任何东西，用 Chrome 或 Edge 打开：${lan}。打开后在右上角填自己的姓名，即可查看和登记，所有人看到的是同一份数据。</p>
    <p class="muted">打不开时：确认主机上的投标助手窗口还开着；Windows 防火墙首次弹窗要点“允许访问”（专用网络）。三个库是普通文件夹，也可以在主机上右键“共享”，让同事在资源管理器里直接成批复制文件。</p></section>
+  ${state.configured&&state.is_host?'<section id="loginAdmin"><h2>登录与人员名单</h2><p class="muted">正在读取 …</p></section>':state.configured?`<section><h2>登录</h2><p>${state.login.on?'已开启手机号登录：只有名单里的人登录后才能修改，其他人只能查看。':'未开启登录，姓名由各人自己填写。'}<span class="muted"> 人员名单和登录设置只能在主机上调整。</span></p></section>`:''}
   <section><h2>当前生效的 VI：${h(viSpec.name)}</h2>
    <p>字体：<b>${h(viSpec.font)}</b>。<span class="muted">${h(viSpec.font_note)}</span></p>
    <p>${Object.entries(viSpec.colors).map(([k,c])=>`<span style="white-space:nowrap;margin-right:14px"><span class="sw" style="background:#${c}"></span>#${c} <span class="muted">${h(viSpec.color_names[k])}</span></span>`).join(' ')}</p>
@@ -133,7 +159,31 @@ async function showSettings(){
   const form=$('setup');
   form.onsubmit=guard(async e=>{e.preventDefault();const f=new FormData(form);
     await api('POST','/api/setup',null,{dirs:Object.fromEntries(Object.keys(state.dirs).map(k=>[k,f.get(k)])),company:f.get('company'),edit_key:f.get('edit_key')});
-    state=await api('GET','/api/state');$('key').hidden=!state.need_key;notice('已保存');if(first)tab='projects';render();});
+    state=await api('GET','/api/state');notice('已保存');if(first)tab='projects';render();});
+  if($('loginAdmin'))drawLoginAdmin().catch(e=>notice(e.message,true));
+}
+async function drawLoginAdmin(){
+  const a=await api('GET','/api/login/admin'),box=$('loginAdmin');if(!box)return;
+  const ali=a.sms.provider==='aliyun';
+  box.innerHTML=`<h2>登录与人员名单</h2>
+   <p>开启后，其他电脑要用<b>手机号 + 验证码</b>登录才能上传和修改，复核、放行按登录的人算；不登录只能查看。</p>
+   <table><tr><th>姓名</th><th>手机号</th><th></th></tr>${a.roster.map(r=>`<tr><td>${h(r.name)}</td><td>${h(r.phone)}</td><td class="act"><button class="ghost" data-rm="${h(r.phone)}">移出名单</button></td></tr>`).join('')||'<tr><td colspan="3" class="muted">名单还是空的。</td></tr>'}</table>
+   <form id="addPerson" style="margin-top:10px"><label>姓名<input name="name" required size="10"></label><label>手机号<input name="phone" required maxlength="11" size="14" inputmode="numeric"></label><button>加入名单</button></form>
+   <form id="loginCfg"><label class="row"><input type="checkbox" name="on" ${a.on?'checked':''}>开启手机号登录</label>
+   <label>验证码怎么送达<select name="provider"><option value="host" ${ali?'':'selected'}>显示在主机上，由管理员告知本人</option><option value="aliyun" ${ali?'selected':''}>阿里云短信，发到手机</option></select></label>
+   <span id="aliFields" ${ali?'':'hidden'}><br><label>AccessKey ID<input name="access_key_id" value="${h(a.sms.access_key_id||'')}" size="26"></label>
+   <label>AccessKey Secret<input name="access_key_secret" type="password" size="26" placeholder="${a.sms.has_secret?'已保存，留空表示不改':''}"></label>
+   <label>短信签名<input name="sign_name" value="${h(a.sms.sign_name||'')}" size="12"></label><label>模板编号<input name="template_code" value="${h(a.sms.template_code||'')}" size="14" placeholder="SMS_xxxxxxxx"></label>
+   <p class="muted">需先在阿里云开通短信服务，签名和模板审核通过，模板里的变量名为 code；主机要能上外网。密钥保存在主机的 配置.json 里，请只让管理员接触主机。这一发送方式尚未用真实账号验证过。</p></span>
+   <p><button>保存登录设置</button></p></form>
+   <h3>待告知的验证码 <button type="button" class="link" id="refreshCodes">刷新</button></h3>
+   ${a.pending.length?`<table>${a.pending.map(c=>`<tr><td>${h(c.name)}</td><td>${h(c.phone)}</td><td><b style="font-size:18px;letter-spacing:.2em">${c.code}</b></td><td class="muted">还有 ${Math.ceil(c.left/60)} 分钟有效</td></tr>`).join('')}</table>`:'<p class="muted">现在没有。选“显示在主机上”时，有人点“获取验证码”后会出现在这里。</p>'}`;
+  const post=(path,body)=>api('POST',path,null,body);
+  box.onclick=guard(async e=>{if(e.target.dataset.rm&&confirm('把这个人移出名单？他会立刻被退出登录。')){await post('/api/login/remove',{phone:e.target.dataset.rm});await drawLoginAdmin();}});
+  $('addPerson').onsubmit=guard(async e=>{e.preventDefault();await post('/api/login/person',Object.fromEntries(new FormData(e.target)));await drawLoginAdmin();});
+  $('loginCfg').provider.onchange=e=>$('aliFields').hidden=e.target.value!=='aliyun';
+  $('loginCfg').onsubmit=guard(async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.on=!!f.on;await post('/api/login/config',f);state=await api('GET','/api/state');drawMe();notice('已保存');await drawLoginAdmin();});
+  $('refreshCodes').onclick=guard(drawLoginAdmin);
 }
 
 // ---------- 资料库 / 模板库 / 图片库 ----------
@@ -275,9 +325,9 @@ function showProject(){
   if($('viWaive'))$('viWaive').onclick=guard(async()=>{const reason=(prompt('为什么要保留这些偏差？（如：报价表为招标方指定表式）')||'').trim();if(reason)await act('waive_vi',{reason});});
   $('draft').onclick=guard(()=>upload('set_draft','.pdf'));
   $('check').onclick=guard(async()=>{if(confirm('已逐项核对当前 PDF 的条款、报价、证书、格式和附件？'))await act('check',{});});
-  $('review').onclick=guard(async()=>{if(confirm('确认你（'+$('who').value.trim()+'）已独立复核上面的合卷 PDF？'))await act('review',{});});
+  $('review').onclick=guard(async()=>{if(confirm('确认你（'+myName()+'）已独立复核上面的合卷 PDF？'))await act('review',{});});
   $('seal').onclick=guard(()=>upload('seal','.pdf'));
-  $('release').onclick=guard(async()=>{if(confirm('确认你（'+$('who').value.trim()+'）有权放行本签毕件？'))await act('release',{});});
+  $('release').onclick=guard(async()=>{if(confirm('确认你（'+myName()+'）有权放行本签毕件？'))await act('release',{});});
   $('receipt').onclick=guard(()=>upload('receipt','',{channel:$('ch').value}));
   timer=setInterval(async()=>{if(document.hidden||$('dlg').open||!project)return;
     try{const fresh=await api('GET','/api/project',{id:project.id});if(fresh.seq!==project.seq&&!document.activeElement.matches('input,select')){project=fresh;showProject();}}catch(e){}},15000);
