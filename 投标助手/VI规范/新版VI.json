@@ -3,7 +3,7 @@
   "source": "太平洋保险应征文件_新版VI.docx（2026-12 提取）",
   "font": "Source Han Sans CN",
   "font_note": "思源黑体 CN。每台打开或导出标书的电脑都要安装该字体，否则 Word 会用别的字体替代。",
-  "allowed_fonts": ["Source Han Sans CN", "DejaVu Sans", "Wingdings", "Wingdings 2", "Wingdings 3", "Symbol", "Webdings", "MT Extra", "Cambria Math"],
+  "allowed_fonts": ["Source Han Sans CN", "Wingdings", "Wingdings 2", "Wingdings 3", "Symbol", "Webdings", "MT Extra", "Cambria Math"],
   "colors": {
     "gold": "A9865D", "ink": "333235", "gray": "53565A", "light": "B5B5B2", "line": "D9D9D6",
     "fill_head": "E9DECF", "fill_label": "F5F1EB", "fill_zebra": "FAF8F4", "fill_strong": "C9AE89"
@@ -13,6 +13,9 @@
     "light": "浅灰（弱化文字）", "line": "线灰（表格线、页眉线）", "fill_head": "表头底色",
     "fill_label": "标签列底色", "fill_zebra": "隔行底色", "fill_strong": "强调底色"
   },
+  "symbol_font": "Wingdings 2",
+  "symbol_note": "复选框统一用 Wingdings 2 字体的符号。Windows 和 macOS 都自带这个字体，两边显示一致。封面上的 ■ □ 不替换。",
+  "symbols": {"☑": "F052", "☒": "F053", "☐": "F0A3", "□": "F0A3"},
   "sizes": [2, 14, 17, 18, 19, 20, 21, 22, 24, 26, 28, 40, 48, 52, 80],
   "page": {"w": 11906, "h": 16838, "top": 1587, "right": 1134, "bottom": 1417, "left": 1587, "header": 680, "footer": 567},
   "page_alt": [
@@ -41,8 +44,8 @@
     {"name": "标书-三级", "size": 21, "color": "333235", "bold": true, "align": "left", "before": 80, "after": 0, "line": 384, "keep_next": true},
     {"name": "标书-正文", "size": 21, "color": "333235", "align": "both", "before": 0, "after": 80, "line": 408, "first_line": 420},
     {"name": "标书-要点", "size": 21, "color": "333235", "align": "left", "before": 120, "after": 120, "line": 384},
-    {"name": "标书-表格", "size": 19, "color": "333235", "align": "center", "before": 0, "after": 0, "line": 276},
-    {"name": "标书-表头", "size": 19, "color": "333235", "bold": true, "align": "center", "before": 0, "after": 0, "line": 276},
+    {"name": "标书-表格", "size": 18, "color": "333235", "align": "center", "before": 0, "after": 0, "line": 276},
+    {"name": "标书-表头", "size": 18, "color": "333235", "bold": true, "align": "center", "before": 0, "after": 0, "line": 276},
     {"name": "标书-表题", "size": 19, "color": "53565A", "bold": true, "align": "left", "before": 200, "after": 80},
     {"name": "标书-图题", "size": 18, "color": "53565A", "align": "center", "before": 60, "after": 160},
     {"name": "标书-图片", "size": 21, "color": "333235", "align": "center", "before": 60, "after": 120, "line": 240},

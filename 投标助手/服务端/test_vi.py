@@ -32,6 +32,7 @@ def old_docx(path, with_heading_styles=True):
             + p('一、投标函', h2, rpr=bold)
             + p('致：某某银行股份有限公司', None, '<w:spacing w:line="360" w:lineRule="auto"/><w:ind w:firstLine="560"/>')
             + p('我方已仔细研究招标文件的全部内容，愿意以人民币 1,234,567.00 元的投标总报价承担本项目。', None, '<w:ind w:firstLine="560"/>')
+            + p('是否接受联合体：□ 是　☑ 否', None, '', OLD.replace('宋体', 'DejaVu Sans'))
             + p('表 1 资质证书一览', None, '<w:jc w:val="center"/>') + table
             + p('注：证书复印件见附件。') + sign
             + p('2026 年 12 月 1 日', None, '<w:jc w:val="right"/>')
@@ -62,8 +63,9 @@ def old_docx(path, with_heading_styles=True):
 
 
 def body_text(path):
+    """正文文字，复选框符号除外（它们会被换成符号字体）。"""
     with zipfile.ZipFile(path) as z:
-        return vi.text_of(z.read('word/document.xml').decode('utf-8'))
+        return vi.without_symbols(vi.load_vi(), vi.text_of(z.read('word/document.xml').decode('utf-8')))
 
 
 def main(keep=None):
@@ -73,7 +75,7 @@ def main(keep=None):
     before = vi.check(old)
     labels = {i['label'] for i in before['items']}
     assert not before['ok'] and {'文字直接指定了 VI 以外的字体', '文字颜色不在 VI 色板内', '页边距与 VI 不符', '页脚不是 VI 页脚',
-                                 '表格沿用了旧的表格样式', '样式定义与 VI 不符', '底色不在 VI 色板内'} <= labels, labels
+                                 '表格沿用了旧的表格样式', '样式定义与 VI 不符', '底色不在 VI 色板内', '复选框符号没有用两个系统通用的字体'} <= labels, labels
 
     meta = {'project': '某某银行员工行服采购', 'doc_name': '投标文件', 'copy': '正本', 'cover': 'none'}
     rep = vi.unify(old, new, meta)
@@ -86,6 +88,8 @@ def main(keep=None):
         doc = z.read('word/document.xml').decode('utf-8')
         assert 'w:orient="landscape"' in doc and doc.count('w:top="1587"') == 2     # 横向页保留，页边距统一
         assert 'FF0000' not in doc and '宋体' not in doc and '4F81BD' not in doc
+        assert rep['symbols_replaced'] == 2 and '□' not in doc and '☑' not in doc and 'DejaVu' not in doc   # 复选框换成双系统通用字体
+        assert 'w:font="Wingdings 2" w:char="F0A3"' in doc and 'w:char="F052"' in doc and '是否接受联合体：' in doc and '　' in doc
         assert 'w:fill="E9DECF"' in doc and '<w:tblHeader/>' in doc and 'w:color="A9865D"' in doc
         assert doc.count('<w:tblBorders>') == 2 and doc.count('w:val="nil"') == 6    # 签章栏仍无边线
         assert '某某银行员工行服采购' in z.read('word/vi_header.xml').decode('utf-8')

@@ -451,6 +451,10 @@ def transform_body(vi, doc, styles, ids, refs, meta, report):
     sect_spans = [(s, e) for s, e, _ in edits]
     layouts = {}
     paras = [p for p in paras if p['end'] > cover_end or p['start'] <= cover_end < p['end']]
+    ok_fonts = {f.lower() for f in vi['allowed_fonts']}
+    for m in re.finditer(r'<w:rFonts [^>]*/>', doc[b0:cover_end]):   # 保留的封面：版式不动，只把 VI 以外的字体换掉
+        if any(f.lower() not in ok_fonts for f in re.findall(r'w:(?:eastAsia|ascii|hAnsi)="([^"]+)"', m.group(0))):
+            edits.append((b0 + m.start(), b0 + m.end(), fonts_xml(vi['font'])))
     for tbl in tables:
         if tbl['end'] <= cover_end:
             continue
@@ -519,7 +523,59 @@ def transform_body(vi, doc, styles, ids, refs, meta, report):
         out.append(doc[pos:s]); out.append(r); pos = e
     out.append(doc[pos:])
     report['paragraphs'] = len(paras)
-    return ''.join(out), (min(used_levels) if used_levels else None)
+    new = ''.join(out)
+    body_at = new.index('<w:body>')
+    new, report['symbols_replaced'] = replace_symbols(vi, new, new.index('<w:sectPr', body_at) if keep_cover else body_at)
+    return new, (min(used_levels) if used_levels else None)
+
+
+FILLED = '■'
+
+
+def paired_free_symbols(vi, doc):
+    """正文里应当替换而没替换的复选框符号。"""
+    chars = '[%s]' % re.escape(''.join(vi['symbols']))
+    return [c for para in re.findall(r'<w:p[ >].*?</w:p>', doc, re.S) for c in re.findall(chars, text_of(para)) if FILLED not in text_of(para)]
+
+
+def replace_symbols(vi, doc, start):
+    """把 □ ☑ 等复选框换成两个系统都自带的符号字体。返回 (新文档, 替换处数)。"""
+    table = vi.get('symbols') or {}
+    if not table:
+        return doc, 0
+    chars = re.compile('[%s]' % re.escape(''.join(table)))
+    count = 0
+
+    def one(m):
+        nonlocal count
+        if not chars.search(m.group(2)):
+            return m.group(0)
+        p_at = max(doc.rfind('<w:p>', 0, m.start()), doc.rfind('<w:p ', 0, m.start()))
+        if FILLED in text_of(doc[p_at:doc.find('</w:p>', m.start())]):   # 与 ■ 成对使用的 □（如“■ 正本 □ 副本”）保持同一字体
+            return m.group(0)
+        run_at = max(doc.rfind('<w:r>', 0, m.start()), doc.rfind('<w:r ', 0, m.start()))
+        between = doc[run_at:m.start()]
+        if run_at < start or '</w:r>' in between:   # 找不到所属的那段文字（极少见），保持原样
+            return m.group(0)
+        pr = re.search(r'<w:rPr>.*?</w:rPr>', between, re.S)
+        pr = pr.group(0) if pr and 'rPrChange' not in pr.group(0) else ''
+        out, pos = [], 0
+        for c in chars.finditer(m.group(2)):
+            if c.start() > pos:
+                out.append('<w:t xml:space="preserve">%s</w:t>' % m.group(2)[pos:c.start()])
+            out.append('</w:r><w:r>%s<w:sym w:font="%s" w:char="%s"/></w:r><w:r>%s' % (pr, vi['symbol_font'], table[c.group(0)], pr))
+            pos = c.end()
+            count += 1
+        if pos < len(m.group(2)):
+            out.append('<w:t xml:space="preserve">%s</w:t>' % m.group(2)[pos:])
+        return ''.join(out)
+
+    body = re.sub(r'<w:t(\s[^>]*)?>([^<]*)</w:t>', lambda m: one(m) if m.start() >= start else m.group(0), doc)
+    return body, count
+
+
+def without_symbols(vi, text):
+    return re.sub('[%s]' % re.escape(''.join(vi.get('symbols') or {'\x00': 0})), '', text)
 
 
 def build_cover(vi, meta, image_rid, refs):
@@ -589,7 +645,8 @@ def unify(src, dst, meta=None, vi=None):
         if '<w:sectPr' not in doc[doc.rindex('</w:p>') if '</w:p>' in doc else 0:]:
             doc = doc.replace('</w:body>', '<w:sectPr/></w:body>')
         doc, top_level = transform_body(vi, doc, styles, ids, refs, meta, report)
-        if text_of(doc) != before or counts(doc) != before_counts:
+        kept_symbols = len(without_symbols(vi, before)) + report['symbols_replaced'] + sum(text_of(doc).count(c) for c in vi.get('symbols', {}))
+        if without_symbols(vi, text_of(doc)) != without_symbols(vi, before) or kept_symbols != len(before) or counts(doc) != before_counts:
             raise ValueError('统一后文字或表格结构与原稿不一致，已放弃输出。请把该文件交给开发人员排查。')
         report['content_unchanged'] = True
 
@@ -645,6 +702,8 @@ def unify(src, dst, meta=None, vi=None):
         report['notes'].append('原稿没有使用标题样式，已按“第X章 / 一、 /（一）”等写法推断出 %d 处标题，请人工核对目录。' % len(report['guessed_headings']))
     if report['textbox_paragraphs']:
         report['notes'].append('有 %d 个段落含文本框，文本框内的文字未改动，请在 Word 里人工查看。' % report['textbox_paragraphs'])
+    if report.get('symbols_replaced'):
+        report['notes'].append('已把 %d 个复选框符号（□ ☑ 等）换成 %s 字体，Windows 和 Mac 显示一致。' % (report['symbols_replaced'], vi['symbol_font']))
     if report['non_a4']:
         report['notes'].append('有 %d 个分节不是 A4 纸，纸张大小保持原样，只统一了页边距。' % report['non_a4'])
     report['notes'].append('用 Word 打开时会提示“是否更新域”，请选“是”，目录和页码才会刷新。')
@@ -705,6 +764,8 @@ def check(path, vi=None):
     add('边线颜色不在 VI 色板内', ('#' + c if c != 'auto' else '黑色（自动）' for c in re.findall(
         r'<w:(?:top|bottom|left|right|insideH|insideV) (?=[^>]*w:val="(?!nil|none))[^>]*w:color="(\w+)"', doc) if c.upper() not in pal))
     add('表格沿用了旧的表格样式', re.findall(r'<w:tblStyle w:val="([^"]*)"', doc))
+    if vi.get('symbols'):
+        add('复选框符号没有用两个系统通用的字体', paired_free_symbols(vi, doc))
     sizes = set(vi['sizes'])
     add('字号不在 VI 字号表内', ('%g 磅' % (int(s) / 2) for s in re.findall(r'<w:sz w:val="(\d+)"', doc) if int(s) not in sizes))
     pages = [vi['page']] + vi.get('page_alt', [])
