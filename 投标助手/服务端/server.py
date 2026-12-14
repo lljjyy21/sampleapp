@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth
+import rules, vi, auth, search
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -59,6 +59,50 @@ def login_on():
 
 def get_auth():
     return auth.Auth(lib_root('项目库'), login_cfg().get('sms'))
+
+
+INDEX = None
+
+
+def get_index():
+    """全局搜索索引。存在主机本地（配置文件旁边），三个库的位置变了就重开。"""
+    global INDEX
+    roots = {k: CONFIG['dirs'][k] for k in LIBS[:3]} if configured() else {}
+    with LOCK:
+        if INDEX is None or INDEX.roots != roots:
+            INDEX = search.Index(os.path.join(os.path.dirname(CONFIG_PATH), '搜索索引.db'), roots, load_meta)
+            threading.Thread(target=INDEX.refresh, kwargs={'force': True}, daemon=True).start()
+        return INDEX
+
+
+def drives():
+    """主机上可以放资料的盘：盘符或挂载点、总容量、剩余空间。"""
+    if os.name == 'nt':
+        cands = ['%s:\\' % c for c in 'CDEFGHIJKLMNOPQRSTUVWXYZ']
+    else:
+        cands = [os.path.expanduser('~')] + [os.path.join(b, n) for b in ('/Volumes', '/mnt', '/media') if os.path.isdir(b) for n in sorted(os.listdir(b))]
+    out = []
+    for d in cands:
+        try:
+            if os.path.isdir(d):
+                u = shutil.disk_usage(d)
+                out.append({'path': d, 'free': u.free, 'total': u.total, 'base': os.path.join(d, '投标助手数据')})
+        except OSError:
+            pass
+    return out
+
+
+def lib_info():
+    """每个库现在是否连得上、所在盘还剩多少空间。"""
+    out = {}
+    for k, d in ((CONFIG or {}).get('dirs') or {}).items():
+        ok = os.path.isdir(d)
+        try:
+            free = shutil.disk_usage(d).free if ok else None
+        except OSError:
+            free = None
+        out[k] = {'online': ok, 'free': free}
+    return out
 
 
 def default_base():
@@ -445,13 +489,20 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
         elif path == '/api/state':
+            if CONFIG and CONFIG.get('broken'):   # 盘或 NAS 重新连上后自动恢复
+                load_config()
             port = self.server.server_address[1]
             c = CONFIG or {}
             self.send_json({'configured': configured(), 'broken': bool(c.get('broken')), 'is_host': self.is_host(),
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.3', 'login': self.login_state()})
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.4', 'login': self.login_state(),
+                            'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
+        elif path == '/api/search':
+            self.send_json({'results': get_index().search((q.get('q') or '').strip(), q.get('lib') or None), 'status': get_index().status()})
+        elif path == '/api/search/status':
+            self.send_json(get_index().status())
         elif path == '/api/login/admin':
             self.host_only()
             a, sms = get_auth(), dict(login_cfg().get('sms') or {})
@@ -502,6 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             shutil.move(tmp, dst)
             rel = os.path.relpath(dst, lib_root(lib)).replace(os.sep, '/')
             self.save_meta(lib, rel, {'expires': q.get('expires', ''), 'note': q.get('note', ''), 'by': who})
+            get_index().refresh(force=True)
             self.send_json({'ok': True, 'path': rel, 'name': os.path.basename(dst)})
         elif path == '/api/meta':
             lib, rel = q.get('lib'), (q.get('path') or '').replace('\\', '/').strip('/')
@@ -511,7 +563,11 @@ class Handler(BaseHTTPRequestHandler):
             if b.get('expires') and not re.match(r'^\d{4}-\d{2}-\d{2}$', b['expires']):
                 raise Refuse('有效期格式应为 2027-06-30')
             self.save_meta(lib, rel, {'expires': b.get('expires', ''), 'note': (b.get('note') or '')[:200], 'by': who})
+            get_index().refresh(force=True)
             self.send_json({'ok': True})
+        elif path == '/api/search/rebuild':
+            added, _ = get_index().rebuild()
+            self.send_json(dict(get_index().status(), added=added))
         elif path == '/api/project/new':
             b = self.body_json()
             title, deadline = rules.need(b.get('title'), '项目及标段名称'), rules.need(b.get('deadline'), '递交截止日期')
@@ -676,6 +732,7 @@ def main():
     else:
         for k in LIBS:
             print('  %s：%s' % (k, CONFIG['dirs'][k]))
+        get_index()   # 后台开始建立搜索索引
     sys.stdout.flush()
     if not a.no_browser:
         import webbrowser

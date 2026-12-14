@@ -14,6 +14,9 @@ header{background:#fff;border-bottom:2px solid var(--gold);position:sticky;top:0
 nav{display:flex;gap:2px;flex-wrap:wrap;flex:1}
 nav button{background:none;border:0;color:var(--gray);padding:6px 12px;border-radius:4px;font:inherit;cursor:pointer}
 nav button.on{background:var(--ink);color:#fff}
+#gs input{border-color:var(--gold)}mark{background:var(--head);color:inherit;padding:0 1px}
+.hit{padding:10px 0;border-bottom:1px solid var(--line);display:flex;gap:12px}.hit img{width:96px;height:72px;object-fit:cover;border:1px solid var(--line);cursor:zoom-in;flex:none}
+.hit .body{flex:1;min-width:0}.hit .snip{color:var(--gray);font-size:13px;margin:2px 0;overflow-wrap:anywhere}.drive{margin:0 8px 8px 0}
 .me{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--gray)}.me input{width:92px}
 main{max-width:1180px;margin:auto;padding:20px}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:14px 0 6px}
@@ -51,6 +54,7 @@ dialog::backdrop{background:rgba(51,50,53,.45)}
 <header><div class="bar">
   <div class="brand"><b>▍</b>PROGEN 投标助手</div>
   <nav id="nav"></nav>
+  <form id="gs" role="search"><input id="gq" type="search" placeholder="搜模板、图片、文字…" aria-label="全局搜索" size="16"></form>
   <div class="me"><span id="meText">我是</span><input id="who" placeholder="你的姓名" aria-label="你的姓名"><input id="key" type="password" placeholder="编辑口令" aria-label="编辑口令" hidden><button id="loginBtn" hidden>手机号登录</button><button id="logoutBtn" class="ghost" hidden>退出</button></div>
 </div></header>
 <main id="main"></main>
@@ -125,7 +129,41 @@ function render(){
   $('main').onclick=null;
   drawMe();
   $('nav').innerHTML=TABS.map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'on':''}" ${!state.configured&&k!=='settings'?'disabled':''}>${n}</button>`).join('');
-  ({projects:project?showProject:showProjects,vi:showVi,settings:showSettings}[tab]||showLib)();
+  ({projects:project?showProject:showProjects,vi:showVi,settings:showSettings,search:showSearch}[tab]||showLib)();
+}
+$('gs').onsubmit=e=>{e.preventDefault();if(!state.configured)return;gQuery=$('gq').value.trim();gLib='';tab='search';render();};
+// ---------- 全局搜索 ----------
+let gQuery='',gLib='';
+const gb=n=>n==null?'':(n/1073741824).toFixed(n>107374182400?0:1)+' GB';
+function mark(text,q){let out=h(text);for(const t of q.split(/\s+/).filter(Boolean)){const e=h(t).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');out=out.replace(new RegExp(e,'gi'),m=>'<mark>'+m+'</mark>');}return out;}
+async function showSearch(){
+  $('gq').value=gQuery;
+  const r=gQuery?await api('GET','/api/search',{q:gQuery,lib:gLib}):{results:[],status:await api('GET','/api/search/status')};
+  const st=r.status.libs,libs=Object.keys(st);
+  $('main').innerHTML=`<section><h1>搜索${gQuery?'：'+h(gQuery):''}</h1>
+   <p>${['',...libs].map(l=>`<button class="${l===gLib?'':'ghost'}" data-lib="${l}">${l||'全部'}</button>`).join(' ')}
+   <span class="muted">　多个词用空格隔开，表示都要包含。</span></p>
+   ${!gQuery?'<p class="muted">在右上方的搜索框里输入要找的内容，按回车。</p>':r.results.length?r.results.map(x=>`<div class="hit">
+     ${x.image?`<img loading="lazy" src="${fileUrl(x.lib,x.path)}" alt="" data-open="${h(x.lib+'|'+x.path)}">`:''}
+     <div class="body"><span class="tag">${x.lib}</span> <b>${mark(x.name,gQuery)}</b> <span class="muted">${mark(x.path.split('/').slice(0,-1).join(' / '),gQuery)} · ${size(x.size)} · ${x.mtime}</span>
+      ${x.note?`<div class="snip">备注：${mark(x.note,gQuery)}</div>`:''}${x.snippets.map(t=>`<div class="snip">${mark(t,gQuery)}</div>`).join('')}
+      <div class="muted">命中：${x.where.join('、')}${x.hits>1?'（正文 '+x.hits+' 处）':''}${x.kind==='仅文件名'?' · 这类文件只能按文件名和备注搜':x.kind==='读取失败'?' · 文件打不开，只能按文件名搜':''}</div></div>
+     <div class="act" style="white-space:nowrap"><button class="ghost" data-open="${h(x.lib+'|'+x.path)}">打开</button> <button class="ghost" data-dl="${h(x.lib+'|'+x.path)}">下载</button> <button class="ghost" data-at="${h(x.lib+'|'+x.path)}">所在文件夹</button>${/\.docx$/i.test(x.name)?` <button data-vi="${h(x.lib+'|'+x.path)}">按 VI 统一</button>`:''}</div></div>`).join('')
+     +(r.results.length>=80?'<p class="muted">只显示前 80 条，请加词缩小范围。</p>':''):'<p>没有找到。可以换个说法，或少输几个字。</p>'}
+  </section>
+  <section><h2>搜索范围</h2><table><tr><th>库</th><th>文件数</th><th>能搜正文</th><th>只能搜文件名和备注</th><th>打不开</th><th>状态</th></tr>
+   ${libs.map(l=>`<tr><td>${l}</td><td>${st[l].total}</td><td>${st[l]['正文可搜']}</td><td>${st[l]['仅文件名']}</td><td>${st[l]['读取失败']||''}</td><td>${st[l].online?'<span class="tag ok">已连接</span>':'<span class="tag bad">连不上</span>'}</td></tr>`).join('')}</table>
+   <p class="muted">Word（.docx）、Excel（.xlsx）、PPT（.pptx）和文本文件能搜到里面的文字；图片、PDF、老版 .doc 只能按文件名、所在文件夹和备注搜，所以图片请起好文件名或写备注。
+   文件有增删改后约 20 秒内自动更新。上次更新：${r.status.updated||'正在建立'}。 <button class="link" id="rebuild">全部重新读一遍</button></p></section>`;
+  $('rebuild').onclick=guard(async()=>{notice('正在重新读取全部文件 …');const x=await api('POST','/api/search/rebuild',null,{});notice('已重新读取 '+x.added+' 个文件');showSearch();});
+  $('main').onclick=guard(async e=>{
+    const d=e.target.dataset,sp=v=>{const i=v.indexOf('|');return [v.slice(0,i),v.slice(i+1)];};
+    if(d.lib!==undefined&&e.target.closest('p')){gLib=d.lib;showSearch();}
+    else if(d.open){const [l,p]=sp(d.open);window.open(fileUrl(l,p),'_blank','noopener');}
+    else if(d.dl){const [l,p]=sp(d.dl);location.href=fileUrl(l,p,true);}
+    else if(d.at){const [l,p]=sp(d.at);paths[l]=p.split('/').slice(0,-1).join('/');search[l]='';tab=l;render();}
+    else if(d.vi){const [l,p]=sp(d.vi);viSource={lib:l,path:p,name:p.split('/').pop()};tab='vi';render();}
+  });
 }
 $('nav').onclick=e=>{const k=e.target.dataset.tab;if(k){tab=k;if(k==='projects')project=null;render();}};
 
@@ -134,12 +172,15 @@ async function showSettings(){
   viSpec=viSpec||await api('GET','/api/vi');
   const first=!state.configured;
   const dirs=Object.entries(state.dirs).map(([k,v])=>`<tr><th style="width:90px">${k}</th><td>${first||state.is_host?`<input name="${k}" value="${h(v)}" style="width:100%">`:`<span class="path">${h(v)}</span>`}
-    <div class="muted">${{资料库:'资质证书、业绩合同、检测报告等原始资料',模板库:'标书模板、招标方固定表式、历史范本',图片库:'企业形象、款式、面料、设备、案例照片',项目库:'每个投标项目的登记、稿件、回执（程序自动管理）'}[k]}</div></td></tr>`).join('');
+    <div class="muted">${state.lib_info[k]?(state.lib_info[k].online?`<span class="tag ok">已连接</span> 所在盘剩余 ${gb(state.lib_info[k].free)}　`:'<span class="tag bad">连不上</span> 请检查这个盘或 NAS 是否已连接　'):''}${{资料库:'资质证书、业绩合同、检测报告等原始资料',模板库:'标书模板、招标方固定表式、历史范本',图片库:'企业形象、款式、面料、设备、案例照片',项目库:'每个投标项目的登记、稿件、回执（程序自动管理）'}[k]}</div></td></tr>`).join('');
   const lan=state.lan.length?state.lan.map(u=>`<span class="path">${h(u)}</span>`).join(' 或 '):'未检测到局域网地址';
   $('main').innerHTML=`
-  ${first?`<section><h1>首次安装：先定好三个库放在哪里</h1><p>资料库、模板库、图片库都是<b>主机上的普通文件夹</b>。填好位置后程序会自动建好文件夹和分类，并在模板库里放一份新版 VI 标准模板。
+  ${state.broken?`<section><h1>有的库连不上</h1><p>下面标着“连不上”的文件夹现在打不开（移动硬盘没插、NAS 没开机或网络断了）。接好以后刷新本页即可恢复，不需要重新设置。如果确实换了位置，请在主机上改成新位置后保存。</p></section>`:first?`<section><h1>首次安装：先定好三个库放在哪里</h1><p>资料库、模板库、图片库都是<b>主机上的普通文件夹</b>。填好位置后程序会自动建好文件夹和分类，并在模板库里放一份新版 VI 标准模板。
    可以填本机硬盘（如 <span class="path">D:\\投标助手数据\\资料库</span>），也可以填公司 NAS 或共享盘（如 <span class="path">\\\\NAS\\投标\\资料库</span>）。</p>
    ${state.is_host?'':'<p class="okline" style="color:var(--bad)">这台电脑不是主机。库的位置只能在运行投标助手的那台电脑上设置。</p>'}</section>`:''}
+  ${(first||state.is_host)&&state.drives.length?`<section><h2>选一个盘，自动排好四个库</h2>
+   <p>${state.drives.map((d,i)=>`<button type="button" class="ghost drive" data-drive="${i}">${h(d.path)}　剩余 ${gb(d.free)} / 共 ${gb(d.total)}${d.free<21474836480?' <span class="tag warn">空间偏小</span>':''}</button>`).join('')}</p>
+   <p class="muted">点一个盘，下面四个位置会填成“盘:\\投标助手数据\\资料库”这样的固定结构，还可以再逐个改。图片和带大量扫描件的标书很占地方，建议放在剩余空间 100 GB 以上的盘；放在系统盘以外更安全。NAS 或共享盘请直接在下面填 \\\\NAS\\… 这样的地址。</p></section>`:''}
   <section><h2>四个库的位置（在主机「${h(state.host)}」上）</h2>
    <form id="setup"><table>${dirs}</table>
    ${first||state.is_host?`<p style="margin-top:12px"><label>公司名称（用于页脚和封面）<input name="company" value="${h(state.company)}" size="30"></label>
@@ -157,6 +198,8 @@ async function showSettings(){
    ${viSpec.styles.map(s=>`<tr><td>${h(s.name)}</td><td>${s.size/2}</td><td><span class="sw" style="background:#${s.color}"></span>#${s.color}</td><td>${s.bold?'是':''}</td><td>${{center:'居中',left:'左',right:'右',both:'两端'}[s.align]||''}</td></tr>`).join('')}</table>
    <p class="muted">页边距：上 ${(viSpec.page.top/567).toFixed(1)} 右 ${(viSpec.page.right/567).toFixed(1)} 下 ${(viSpec.page.bottom/567).toFixed(1)} 左 ${(viSpec.page.left/567).toFixed(1)} 厘米。以上数值来自《${h(viSpec.source)}》，存放在程序目录的 VI规范/新版VI.json，VI 再调整时只改那一个文件。</p></section>`;
   const form=$('setup');
+  document.querySelectorAll('[data-drive]').forEach(b=>b.onclick=()=>{const d=state.drives[b.dataset.drive],sep=d.base.includes('\\')?'\\':'/';
+    for(const k of Object.keys(state.dirs))if(form[k])form[k].value=d.base+sep+k;notice('已填好，核对后点保存');});
   form.onsubmit=guard(async e=>{e.preventDefault();const f=new FormData(form);
     await api('POST','/api/setup',null,{dirs:Object.fromEntries(Object.keys(state.dirs).map(k=>[k,f.get(k)])),company:f.get('company'),edit_key:f.get('edit_key')});
     state=await api('GET','/api/state');notice('已保存');if(first)tab='projects';render();});
