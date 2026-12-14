@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const {newProject,revise,printBlockers,submissionBlockers}=require('./rules.js');
+const p=newProject('回归样例');
+assert(printBlockers(p).includes('当前稿尚未完成人工检查'));
+p.items=[{title:'检测报告',channel:'电子',evidence:null},{title:'参评样衣',channel:'样衣',evidence:'凭据'}];
+p.draft='A';p.checked=true;p.reviewers=['甲','甲'];
+assert(printBlockers(p).includes('检测报告尚未收件'));
+assert(printBlockers(p).includes('当前稿需要两位不同复核人'));
+p.items[0].evidence='报告';p.reviewers=['甲','乙'];assert.deepEqual(printBlockers(p),[]);
+p.sealed='B';p.released=true;p.receipts=[{channel:'电子'}];
+assert.deepEqual(submissionBlockers(p),['缺少样衣回执']);
+p.receipts.push({channel:'样衣'});assert.deepEqual(submissionBlockers(p),[]);
+revise(p,'交期改变');assert.equal(p.checked,false);assert.equal(p.reviewers.length,0);
+assert.equal(p.receipts.length,0);assert.equal(p.draft,null);assert(submissionBlockers(p).length>0);
+console.log('收件、双人复核、多介质回执和稿次失效场景通过');

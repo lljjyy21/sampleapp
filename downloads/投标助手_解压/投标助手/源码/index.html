@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>投标助手 · 项目工作台</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.65 "Microsoft YaHei",sans-serif;background:#f1f5f1;color:#20372e;max-width:1000px;margin:auto;padding:24px}h1,h2{line-height:1.3}h2{font-size:20px}section{background:white;margin:14px 0;padding:18px 24px;border:1px solid #cddad1;border-radius:10px}label{display:inline-flex;flex-direction:column;vertical-align:top;margin:4px 8px 8px 0}input,select,button{font:inherit;padding:6px 10px;border:1px solid #83998c;border-radius:5px;max-width:100%}button{background:#285841;color:white;margin:4px;cursor:pointer}button:disabled{background:#707b75;cursor:default}li{margin:8px 0}small{color:#496252}#notice{position:sticky;bottom:0;background:#fff4c9;padding:9px;white-space:pre-line}#notice:empty{display:none}code{overflow-wrap:anywhere}
+</style>
+<h1>投标助手</h1><p id="summary"></p>
+<section><h2>项目与备份</h2><small>数据保存在当前浏览器。换电脑或移动程序前，请导出项目备份。凭证文件保留在原位置。</small><p><button id="create">新建项目</button><button id="backup">导出项目备份</button><button id="restore">恢复项目备份</button></p></section>
+<section><h2>章节与必交件</h2><form id="add">
+<label>章节或交付物<input name="title" required placeholder="男西服检测报告"></label><label>条款或模板出处<input name="source" required placeholder="附件二，第 8 页"></label>
+<label>负责人<input name="owner" required></label><label>截止日期<input type="date" name="due" required></label>
+<label>递交介质<select name="channel"><option>电子</option><option>纸件</option><option>样衣</option></select></label><button>添加必交件</button></form><ol id="items"></ol></section>
+<section><h2>合卷与复核</h2><p id="draftInfo"></p><button id="draft">登记合卷 PDF</button><button id="check">记录人工检查通过</button><button id="review">登记复核人</button><p id="printStatus"></p></section>
+<section><h2>签章与递交</h2><button id="seal">登记已核签毕件</button><button id="release">记录授权放行</button><button id="receipt">登记递交回执</button><p id="submitStatus"></p></section>
+<section><h2>项目记录</h2><ol id="history"></ol></section><div id="notice" role="status"></div>
+<script>/* RULES */</script><script>/* APP */</script></html>

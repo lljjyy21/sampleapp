@@ -1,0 +1,49 @@
+/* 投标助手 视觉 token 正本 · 2026-09-30 定稿
+   唯一正本：网页、Word 侧边栏（WebView2）、钉钉卡片配色全部引用这里；任何页面不得自定义颜色、间距、圆角。
+   规则：白底 + 浅灰绿卡片 + 薄荷点缀；主按钮深鼠尾草绿；重点色深墨绿；语义色浅底深字同色描边；
+        药丸形按钮；卡片 20 / 行 16 圆角；无阴影无渐变；深底白字一律字重 500；数字 tabular-nums。 */
+:root{
+  /* 中性色 */
+  --bg:#F3F7F4;            /* 页面外框底 */
+  --surface:#FFFFFF;       /* 页面主体、行、标签底 */
+  --soft:#F3F7F4;          /* 卡片底 */
+  --soft2:#E3F2E8;         /* 薄荷浅底：选中态、图标圆底 */
+  --line:#E3EAE5; --line2:#D5DFD9;
+  --ink:#22302B; --muted:#5F6B66;
+  --card-edge:rgba(30,60,45,.05);
+  /* 主色 / 重点色 / 点缀色 */
+  --brand:#3D8459; --brand-ink:#FFFFFF; --brand-dk:#2F5E4E; --brand-soft:#E3F2E8; --brand-line:#A6DBB1;
+  --dark:#2F5E4E; --dark-ink:#FFFFFF;
+  --sage:#A6DBB1;
+  /* 语义色（全公司统一：红 = 必须改 / 逾期，橙 = 待确认 / 预警，绿 = 通过） */
+  --bad:#B5535B;  --bad-soft:#FBE7E7;
+  --warn:#8E6E1F; --warn-soft:#FBF3DC;
+  --ok:#35784B;   --ok-soft:#E3F3E8;
+  /* 文档预览纸面（深色模式也保持白） */
+  --paper-white:#FFFFFF; --paper-ink:#1B2430; --paper-mark:#FFEAA7;
+  /* 字体 */
+  --font-body:"Inter","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  --font-doc:"Noto Serif SC","Songti SC","SimSun",serif;
+  /* 字号（网页 / 手机；Word 侧边栏另见下方） */
+  --fs-title:24px; --fs-body:16px; --fs-sub:14px; --fs-kpi:40px;
+  /* 间距（只用这几个） */
+  --s1:4px; --s2:8px; --s3:16px; --s4:24px; --s5:32px;
+  /* 圆角 */
+  --r-pill:999px; --r-row:16px; --r-card:20px; --r-box:24px;
+  /* 尺寸 */
+  --tap:44px;              /* 可点区域最小值 */
+  --row-h:56px;
+  /* 动效：快进快停；prefers-reduced-motion 时关闭 */
+  --ease:cubic-bezier(.16,1,.3,1); --t-fast:200ms; --t-normal:900ms;
+}
+@media (prefers-color-scheme:dark){ :root:not([data-theme="light"]){
+  --bg:#121715; --surface:#1B2220; --soft:#202927; --soft2:#22342B; --line:#2E3934; --line2:#3B4842; --ink:#EAF0EC; --muted:#A9B4AE; --card-edge:rgba(255,255,255,.06);
+  --brand:#6FB585; --brand-ink:#0F1A14; --brand-dk:#8FCBA2; --brand-soft:#1E3328; --brand-line:#3E6B50; --dark:#A6DBB1; --dark-ink:#0F1A14; --sage:#5E9C74;
+  --bad:#EF9A9A; --bad-soft:#44231F; --warn:#E3B95C; --warn-soft:#3B3117; --ok:#7FC79A; --ok-soft:#1B3527; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#121715; --surface:#1B2220; --soft:#202927; --soft2:#22342B; --line:#2E3934; --line2:#3B4842; --ink:#EAF0EC; --muted:#A9B4AE; --card-edge:rgba(255,255,255,.06);
+  --brand:#6FB585; --brand-ink:#0F1A14; --brand-dk:#8FCBA2; --brand-soft:#1E3328; --brand-line:#3E6B50; --dark:#A6DBB1; --dark-ink:#0F1A14; --sage:#5E9C74;
+  --bad:#EF9A9A; --bad-soft:#44231F; --warn:#E3B95C; --warn-soft:#3B3117; --ok:#7FC79A; --ok-soft:#1B3527; color-scheme:dark }
+/* Word 侧边栏（VSTO + WebView2）：按 Office 任务窗格标准，尺寸单独豁免，颜色仍用上面的 token */
+.pane{ --fs-body:12px; --fs-sub:11.5px; --tap:28px; --r-pill:14px; --r-row:8px; --r-card:8px; }
+@media (prefers-reduced-motion:reduce){ :root{ --t-fast:0ms; --t-normal:0ms } }
