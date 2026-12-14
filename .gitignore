@@ -1,1 +1,4 @@
 downloads/*.docx
+投标助手/配置.json
+__pycache__/
+*.pyc

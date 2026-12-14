@@ -1,0 +1,197 @@
+# -*- coding: utf-8 -*-
+"""投标项目的全部业务规则。页面、接口只显示这里给出的结果，不另写判断。
+
+一个项目 = 一张交付物清单 + 当前稿的核验链（VI 格式 → 合卷 PDF → 检查 → 双人复核 → 签章 → 放行 → 回执）。
+清单或证据一变，当前稿的核验全部作废，旧记录留在 history。
+"""
+import datetime
+
+CHANNELS = ('电子', '纸件', '样衣')
+
+
+class RuleError(Exception):
+    """操作不被允许；文字直接显示给用户。"""
+
+
+def now():
+    return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def new_project(title, deadline, who):
+    p = {'schema': 2, 'title': title, 'deadline': deadline, 'seq': 0, 'revision': 1, 'items': [],
+         'vi': None, 'draft': None, 'checked': None, 'reviewers': [], 'sealed': None, 'released': None,
+         'receipts': [], 'history': []}
+    record(p, who, '建立项目，递交截止 ' + deadline)
+    return p
+
+
+def record(p, who, action):
+    p['history'].append({'time': now(), 'who': who, 'action': action, 'revision': p['revision']})
+
+
+def revise(p, who, reason, keep_vi=False):
+    """内容或稿件变了：稿次加一，本稿的核验从头再来。"""
+    p['revision'] += 1
+    if not keep_vi:
+        p['vi'] = None
+    p.update(draft=None, checked=None, reviewers=[], sealed=None, released=None, receipts=[])
+    record(p, who, reason)
+
+
+def item_status(item, deadline):
+    ev = item.get('evidence')
+    if ev:
+        if ev.get('expires') and ev['expires'] < deadline:
+            return '凭据将过期'
+        return '已收件'
+    return '等回件' if item.get('requested') else '待申请'
+
+
+def print_blockers(p):
+    """还差什么才能送去签章。返回原因列表，空表示可以。"""
+    r = []
+    if not p['items']:
+        r.append('交付清单为空')
+    for it in p['items']:
+        st = item_status(it, p['deadline'])
+        if st == '凭据将过期':
+            r.append('%s的凭据 %s 到期，早于递交截止日 %s' % (it['title'], it['evidence']['expires'], p['deadline']))
+        elif st != '已收件':
+            r.append(it['title'] + ('已申请，等回件' if st == '等回件' else '尚未收件'))
+    vi = p['vi']
+    if not vi:
+        r.append('合卷 Word 稿尚未做新版 VI 格式检查')
+    elif vi['total'] and not vi.get('waived'):
+        r.append('合卷 Word 稿还有 %d 处不符合新版 VI' % vi['total'])
+    if not p['draft']:
+        r.append('尚未登记合卷 PDF')
+    if not p['checked']:
+        r.append('当前稿尚未完成人工检查')
+    if len(set(p['reviewers'])) < 2:
+        r.append('当前稿需要两位不同的复核人（已有 %d 位）' % len(set(p['reviewers'])))
+    return r
+
+
+def submission_blockers(p):
+    """还差什么才算递交完成。"""
+    r = print_blockers(p)
+    if not p['sealed']:
+        r.append('尚未登记核验后的签毕件')
+    if not p['released']:
+        r.append('尚未记录授权放行')
+    for ch in sorted({i['channel'] for i in p['items']}, key=CHANNELS.index):
+        if not any(x['channel'] == ch for x in p['receipts']):
+            r.append('缺少%s回执' % ch)
+    return r
+
+
+def need(value, label):
+    value = (value or '').strip()
+    if not value:
+        raise RuleError('请填写' + label)
+    return value
+
+
+def apply(p, who, action, a, file=None):
+    """执行一个操作。a 是参数字典，file 是已存好的文件 {'name','hash','path'}（如有）。"""
+    who = need(who, '你的姓名（页面右上角）')
+    if action == 'add_item':
+        ch = a.get('channel')
+        if ch not in CHANNELS:
+            raise RuleError('递交介质只能是：' + '、'.join(CHANNELS))
+        item = {'title': need(a.get('title'), '章节或交付物'), 'source': need(a.get('source'), '条款或模板出处'),
+                'owner': need(a.get('owner'), '负责人'), 'due': need(a.get('due'), '内部截止日期'), 'channel': ch,
+                'requested': None, 'evidence': None}
+        if any(i['title'] == item['title'] for i in p['items']):
+            raise RuleError('清单里已有“%s”' % item['title'])
+        revise(p, who, '添加必交件 ' + item['title'])
+        p['items'].append(item)
+        return
+    if action in ('remove_item', 'request_item', 'set_evidence'):
+        try:
+            it = p['items'][int(a.get('index'))]
+        except (TypeError, ValueError, IndexError):
+            raise RuleError('清单已变化，请刷新后重试')
+        if action == 'remove_item':
+            revise(p, who, '移除 ' + it['title'])
+            p['items'].remove(it)
+        elif action == 'request_item':
+            it['requested'] = now()
+            record(p, who, '已向%s申请资料：%s（收到可用文件才算到件）' % (it['owner'], it['title']))
+        else:
+            if not file:
+                raise RuleError('请选择凭据文件')
+            file['expires'] = (a.get('expires') or '').strip()
+            revise(p, who, '登记凭据 %s：%s %s' % (it['title'], file['name'], file['hash'][:12]))
+            it['evidence'] = file
+        return
+    if action == 'set_vi':
+        if not file:
+            raise RuleError('缺少 Word 稿')
+        revise(p, who, 'VI 格式检查 %s：%s' % (file['name'], '符合新版 VI' if not a['total'] else '%d 处偏差' % a['total']))
+        p['vi'] = dict(file, total=a['total'], waived=None)
+        return
+    if action == 'waive_vi':
+        if not p['vi'] or not p['vi']['total']:
+            raise RuleError('只有检查出偏差的稿件才需要说明原因')
+        p['vi']['waived'] = need(a.get('reason'), '保留偏差的原因（如：招标方指定表式）')
+        record(p, who, 'VI 偏差经确认保留：' + p['vi']['waived'])
+        return
+    if action == 'set_draft':
+        if not file:
+            raise RuleError('请选择合卷 PDF')
+        revise(p, who, '登记合卷 %s %s' % (file['name'], file['hash'][:12]), keep_vi=True)
+        p['draft'] = dict(file, by=who)
+        return
+    if action == 'check':
+        if not p['draft']:
+            raise RuleError('请先登记合卷 PDF')
+        p['checked'] = who
+        record(p, who, '完成人工检查（条款、报价、证书、格式、附件）')
+        return
+    if action == 'review':
+        if not p['checked']:
+            raise RuleError('请先完成人工检查')
+        if who in p['reviewers']:
+            raise RuleError('你已复核过本稿')
+        if who == p['draft']['by']:
+            raise RuleError('复核人不能是登记本稿的经办人，请换一位同事在自己的电脑上复核')
+        p['reviewers'].append(who)
+        record(p, who, '复核通过 ' + p['draft']['name'])
+        return
+    if action == 'seal':
+        if print_blockers(p):
+            raise RuleError('当前稿尚未具备签署条件')
+        if not file:
+            raise RuleError('请选择签毕 PDF')
+        p.update(sealed=file, released=None, receipts=[])
+        record(p, who, '登记已核签毕件 %s %s' % (file['name'], file['hash'][:12]))
+        return
+    if action == 'release':
+        if not p['sealed']:
+            raise RuleError('请先登记签毕件')
+        p['released'] = who
+        record(p, who, '授权放行')
+        return
+    if action == 'receipt':
+        if not p['released']:
+            raise RuleError('尚未授权放行')
+        ch = a.get('channel')
+        if ch not in {i['channel'] for i in p['items']}:
+            raise RuleError('该介质不在本标段要求内')
+        if not file:
+            raise RuleError('请选择回执文件')
+        p['receipts'].append({'channel': ch, 'file': file})
+        record(p, who, '登记%s回执 %s %s' % (ch, file['name'], file['hash'][:12]))
+        return
+    raise RuleError('未知操作 ' + str(action))
+
+
+def view(p):
+    """给页面用的完整状态：项目本身 + 规则算出的结论。"""
+    out = dict(p)
+    out['item_status'] = [item_status(i, p['deadline']) for i in p['items']]
+    out['print_blockers'] = print_blockers(p)
+    out['submission_blockers'] = submission_blockers(p)
+    out['channels'] = sorted({i['channel'] for i in p['items']}, key=CHANNELS.index)
+    return out

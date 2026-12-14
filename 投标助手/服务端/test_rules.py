@@ -1,0 +1,75 @@
+# -*- coding: utf-8 -*-
+"""业务规则回归用例：每条放行规则至少一组“拦截 / 通过”。运行：python 服务端/test_rules.py"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rules import new_project, apply, print_blockers, submission_blockers, item_status, RuleError
+
+f = lambda name: {'name': name, 'hash': 'ab' * 32, 'path': name}
+
+
+def refused(p, who, action, a=None, file=None):
+    try:
+        apply(p, who, action, a or {}, file)
+    except RuleError as e:
+        return str(e)
+    raise AssertionError(action + ' 应被拦截')
+
+
+p = new_project('回归样例 · 一标段', '2026-12-31', '经办甲')
+assert '交付清单为空' in print_blockers(p)
+apply(p, '经办甲', 'add_item', {'title': '检测报告', 'source': '附件二第8页', 'owner': '技术乙', 'due': '2026-12-20', 'channel': '电子'})
+apply(p, '经办甲', 'add_item', {'title': '参评样衣', 'source': '第三章', 'owner': '设计丙', 'due': '2026-12-25', 'channel': '样衣'})
+assert '清单里已有' in refused(p, '经办甲', 'add_item', {'title': '检测报告', 'source': 'x', 'owner': 'x', 'due': 'x', 'channel': '电子'})
+
+# 只申请不算到件
+apply(p, '经办甲', 'request_item', {'index': 0})
+assert item_status(p['items'][0], p['deadline']) == '等回件' and '检测报告已申请，等回件' in print_blockers(p)
+
+# 凭据在递交日前过期要拦
+apply(p, '经办甲', 'set_evidence', {'index': 0, 'expires': '2026-12-15'}, f('报告.pdf'))
+assert any('早于递交截止日' in r for r in print_blockers(p))
+apply(p, '经办甲', 'set_evidence', {'index': 0, 'expires': '2027-06-30'}, f('报告新.pdf'))
+apply(p, '经办甲', 'set_evidence', {'index': 1}, f('收样记录.jpg'))
+assert not any('检测报告' in r or '样衣' in r for r in print_blockers(p))
+
+# VI：没检查、有偏差都拦；偏差经说明后放行；零偏差直接放行
+assert '合卷 Word 稿尚未做新版 VI 格式检查' in print_blockers(p)
+apply(p, '经办甲', 'set_vi', {'total': 3}, f('合卷.docx'))
+assert '合卷 Word 稿还有 3 处不符合新版 VI' in print_blockers(p)
+apply(p, '经办甲', 'waive_vi', {'reason': '招标方指定报价表式'})
+assert not any('VI' in r for r in print_blockers(p))
+apply(p, '经办甲', 'set_vi', {'total': 0}, f('合卷_VI.docx'))
+assert '只有检查出偏差' in refused(p, '经办甲', 'waive_vi', {'reason': 'x'})
+
+# 合卷、检查、双人复核：经办人不能自己复核，同一人不能复核两次
+assert '请先登记合卷' in refused(p, '经办甲', 'check')
+apply(p, '经办甲', 'set_draft', {}, f('合卷.pdf'))
+assert p['vi'] and p['vi']['total'] == 0            # 登记 PDF 不清除 VI 结果
+assert '请先完成人工检查' in refused(p, '复核丁', 'review')
+apply(p, '经办甲', 'check', {})
+assert '不能是登记本稿的经办人' in refused(p, '经办甲', 'review')
+apply(p, '复核丁', 'review', {})
+assert '已复核过' in refused(p, '复核丁', 'review')
+assert any('两位不同的复核人' in r for r in print_blockers(p))
+assert '尚未具备签署条件' in refused(p, '经办甲', 'seal', {}, f('签毕.pdf'))
+apply(p, '复核戊', 'review', {})
+assert print_blockers(p) == []
+
+# 签章、放行、按介质回执
+assert '请先登记签毕件' in refused(p, '授权己', 'release')
+apply(p, '经办甲', 'seal', {}, f('签毕.pdf'))
+assert '尚未授权放行' in refused(p, '经办甲', 'receipt', {'channel': '电子'}, f('回执.pdf'))
+apply(p, '授权己', 'release', {})
+assert '不在本标段要求内' in refused(p, '经办甲', 'receipt', {'channel': '纸件'}, f('回执.pdf'))
+apply(p, '经办甲', 'receipt', {'channel': '电子'}, f('平台受理.pdf'))
+assert submission_blockers(p) == ['缺少样衣回执']
+apply(p, '经办甲', 'receipt', {'channel': '样衣'}, f('收样单.jpg'))
+assert submission_blockers(p) == []
+
+# 改稿后旧核验全部失效，历史保留
+n = len(p['history'])
+apply(p, '经办甲', 'set_evidence', {'index': 0, 'expires': '2027-06-30'}, f('报告再版.pdf'))
+assert p['vi'] is None and p['draft'] is None and p['reviewers'] == [] and p['receipts'] == [] and p['released'] is None
+assert len(p['history']) == n + 1 and submission_blockers(p)
+assert '请填写你的姓名' in refused(p, '  ', 'check')
+print('收件、有效期、VI 格式、双人独立复核、多介质回执和改稿失效场景通过')
