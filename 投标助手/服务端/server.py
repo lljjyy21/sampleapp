@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth, search, content, modules, ai, pdftext
+import rules, vi, auth, search, content, modules, ai, pdftext, ledger
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -202,6 +202,26 @@ def entry(lib, root, full, meta, today):
     return e
 
 
+def lib_files(lib):
+    """库里的全部文件：[(库内位置, 去掉扩展名并压紧的文件名)]，给台账导入对文件用。"""
+    root, out = lib_root(lib), []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not hidden(d)]
+        for n in files:
+            if not hidden(n):
+                out.append((os.path.relpath(os.path.join(base, n), root).replace(os.sep, '/'), ledger.squash(os.path.splitext(n)[0])))
+    return out
+
+
+def expiring():
+    """资料库、模板库里已过期和 90 天内到期的文件（文件已不在的不算）。"""
+    entries = []
+    for lib in ('资料库', '模板库'):
+        root = lib_root(lib)
+        entries += [(lib, rel, m['expires']) for rel, m in load_meta(lib).items() if m.get('expires') and os.path.isfile(os.path.join(root, rel))]
+    return ledger.expiring(entries, time.strftime('%Y-%m-%d'))
+
+
 def hidden(name):
     return name.startswith(('.', '_', '~$')) or name.endswith(('.tmp', '.part'))
 
@@ -365,6 +385,19 @@ def store_project_file(pid, kind, tmp, name):
     return {'name': name, 'hash': sha256(dst), 'lib': '项目库', 'path': os.path.relpath(dst, lib_root('项目库')).replace(os.sep, '/')}
 
 
+def mask_reads(view, who):
+    """读标要各读各的：自己还没登记读标结果的人，看不到别人读到了什么，只看得到谁登记了、登记了几项。"""
+    reads = view.get('reads')
+    if reads is None:
+        return view
+    mine = who in reads
+    view['reads'] = {k: {'time': v['time'], 'count': len(v['items']), 'items': v['items'] if mine else []} for k, v in reads.items()}
+    view['read_mine'] = mine
+    if not mine:
+        view['read_table'], view['read_dropped'] = [], {}
+    return view
+
+
 def commit(pid, seq, who, action, args, make_file=None):
     """读项目 → 核对版本 → 执行规则 → 写回。别人先改过就拒绝，请对方刷新。"""
     with LOCK:
@@ -375,7 +408,7 @@ def commit(pid, seq, who, action, args, make_file=None):
         rules.apply(p, who, action, args, file)
         p['seq'] += 1
         save_json(project_path(pid), p)
-        return rules.view(p)
+        return mask_reads(rules.view(p), who)
 
 
 # ---------- 初始设置 ----------
@@ -598,7 +631,7 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.7', 'login': self.login_state(),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.8', 'login': self.login_state(),
                             'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
@@ -620,6 +653,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(get_index().status())
         elif path == '/api/customers':
             self.send_json({'list': load_customers(), 'from_projects': project_customers()})
+        elif path == '/api/expiring':
+            self.send_json(expiring())
         elif path == '/api/list':
             self.send_json(list_lib(q.get('lib'), q.get('path'), (q.get('q') or '').strip()))
         elif path == '/api/file':
@@ -637,7 +672,7 @@ class Handler(BaseHTTPRequestHandler):
             ps = modules.module_paragraphs(word_of(load_project(q.get('id'))), q.get('q'), 61)
             self.send_json({'paragraphs': ps[:60], 'more': len(ps) > 60})
         elif path == '/api/project':
-            self.send_json(dict(rules.view(load_project(q.get('id'))), id=q.get('id')))
+            self.send_json(dict(mask_reads(rules.view(load_project(q.get('id'))), self.who()), id=q.get('id')))
         else:
             raise Refuse('没有这个地址', 404)
 
@@ -681,11 +716,50 @@ class Handler(BaseHTTPRequestHandler):
             if lib == '项目库' or not os.path.exists(safe_join(lib_root(lib), rel)):
                 raise Refuse('文件不存在', 404)
             b = self.body_json()
+            if not isinstance(b.get('expires'), str) or not isinstance(b.get('note', ''), str):
+                raise Refuse('请填写有效期（没有就留空）和备注')        # 缺项的请求不能把已登记的有效期清掉
             if b.get('expires') and not re.match(r'^\d{4}-\d{2}-\d{2}$', b['expires']):
                 raise Refuse('有效期格式应为 2027-06-30')
             self.save_meta(lib, rel, {'expires': b.get('expires', ''), 'note': (b.get('note') or '')[:200], 'by': who})
             get_index().refresh(force=True)
             self.send_json({'ok': True})
+        elif path == '/api/ledger/preview':
+            lib = q.get('lib')
+            if lib not in ('资料库', '模板库'):
+                raise Refuse('只有资料库和模板库登记有效期')
+            name = safe_name(q.get('name'))
+            if not name.lower().endswith(('.xlsx', '.csv')):
+                raise Refuse('请选择 Excel（.xlsx）或 CSV 文件；老的 .xls 请先另存为 .xlsx。')
+            tmp = self.body_to_temp()
+            try:
+                r = ledger.preview(tmp, name, lib_files(lib), load_meta(lib))
+            except ledger.LedgerError as e:
+                raise Refuse(str(e))
+            finally:
+                os.remove(tmp)
+            self.send_json(r)
+        elif path == '/api/ledger/apply':
+            lib, root, done = q.get('lib'), lib_root(q.get('lib')), 0
+            if lib not in ('资料库', '模板库'):
+                raise Refuse('只有资料库和模板库登记有效期')
+            items = self.body_json().get('items') or []
+            for it in items:
+                rel = str(it.get('path') or '').replace('\\', '/').strip('/')
+                if not os.path.isfile(safe_join(root, rel)):
+                    raise Refuse('文件不存在：%s' % rel, 404)
+                if it.get('expires') and not re.match(r'^\d{4}-\d{2}-\d{2}$', str(it['expires'])):
+                    raise Refuse('有效期格式应为 2027-06-30：%s' % rel)
+            with LOCK:      # 全部核对过再一次写入，不会只导进去一半
+                meta = load_meta(lib)
+                for it in items:
+                    rel = str(it['path']).replace('\\', '/').strip('/')
+                    old = meta.get(rel, {})
+                    meta[rel] = {'expires': it.get('expires') or '', 'note': (str(it.get('note') or '') or old.get('note', ''))[:200],
+                                 'by': who, 'time': rules.now(), 'from': '台账导入'}
+                    done += 1
+                save_json(meta_path(lib), meta)
+            get_index().refresh(force=True)
+            self.send_json({'ok': True, 'count': done})
         elif path == '/api/search/rebuild':
             added, _ = get_index().rebuild()
             self.send_json(dict(get_index().status(), added=added))
@@ -951,6 +1025,8 @@ class Handler(BaseHTTPRequestHandler):
         pid, action = q.get('id'), q.get('action')
         project_path(pid)
         kinds = {'set_evidence': '凭据', 'set_draft': '合卷PDF', 'seal': '签毕件', 'receipt': '回执'}
+        if action == 'submit_read':     # 读标结果是多行文字，放在请求体里
+            q = dict(q, text=self.body_json().get('text', ''))
         if action not in kinds:
             return self.send_json(dict(commit(pid, q.get('seq'), who, action, q), id=pid))
         src, name, temp, ref = self.source_file(q, '.pdf' if action in ('set_draft', 'seal') else None)

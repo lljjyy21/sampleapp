@@ -4,7 +4,7 @@
 一个项目 = 一张交付物清单 + 当前稿的核验链（VI 格式 → 合卷 PDF → 检查 → 双人复核 → 签章 → 放行 → 回执）。
 清单或证据一变，当前稿的核验全部作废，旧记录留在 history。
 """
-import datetime
+import datetime, re
 
 CHANNELS = ('电子', '纸件', '样衣')
 
@@ -20,7 +20,7 @@ def now():
 def new_project(title, deadline, who, customer=''):
     p = {'schema': 2, 'title': title, 'deadline': deadline, 'customer': customer, 'seq': 0, 'revision': 1, 'items': [],
          'vi': None, 'draft': None, 'checked': None, 'reviewers': [], 'sealed': None, 'released': None,
-         'receipts': [], 'history': []}
+         'receipts': [], 'history': [], 'reads': {}, 'read_dropped': {}}
     record(p, who, '建立项目，递交截止 ' + deadline + ('，招标方 ' + customer if customer else ''))
     return p
 
@@ -36,6 +36,37 @@ def revise(p, who, reason, keep_vi=False):
         p['vi'] = None
     p.update(draft=None, checked=None, reviewers=[], sealed=None, released=None, receipts=[])
     record(p, who, reason)
+
+
+def read_key(title):
+    return re.sub(r'[\s，。、；：:（）()《》“”"\'·\-—_/|｜]+', '', title or '').lower()
+
+
+def same_item(a, b):
+    """两个名称说的是不是同一件东西：去掉空格标点后相同，或一个包含另一个（“营业执照”和“营业执照复印件”）。"""
+    a, b = read_key(a), read_key(b)
+    return bool(a and b) and (a == b or (len(a) >= 3 and a in b) or (len(b) >= 3 and b in a))
+
+
+def read_table(p):
+    """两人各自读标的结果并在一起：每项要求谁读到了、现在有没有着落。
+    着落只有两种：在必交件清单里，或者有人写明了为什么不需要。"""
+    out = []
+    for who in sorted(p.get('reads') or {}):
+        for t in p['reads'][who]['items']:
+            row = next((o for o in out if same_item(o['title'], t['title'])), None)
+            if row:
+                if who not in row['by']:
+                    row['by'].append(who)
+                continue
+            listed = next((i['title'] for i in p['items'] if same_item(i['title'], t['title'])), None)
+            dropped = next((dict(v, title=k) for k, v in (p.get('read_dropped') or {}).items() if same_item(k, t['title'])), None)
+            out.append({'title': t['title'], 'source': t.get('source', ''), 'by': [who], 'listed': listed, 'dropped': None if listed else dropped})
+    return out
+
+
+def read_gaps(p):
+    return [r for r in read_table(p) if not r['listed'] and not r['dropped']]
 
 
 def item_status(item, deadline):
@@ -54,6 +85,11 @@ def print_blockers(p):
         r.append('尚未填写招标方（客户）名称，无法检查别的客户名残留')
     if not p['items']:
         r.append('交付清单为空')
+    if 'reads' in p:        # 0.8 以前建的项目没有读标登记，不拦
+        if len(p['reads']) < 2:
+            r.append('读标要两个人各自登记自己读到的要求（已有 %d 人）' % len(p['reads']))
+        elif read_gaps(p):
+            r.append('两人读标读到的要求里有 %d 项还没有着落（加入清单，或写明为什么不需要）' % len(read_gaps(p)))
     for it in p['items']:
         st = item_status(it, p['deadline'])
         if st == '凭据将过期':
@@ -114,6 +150,34 @@ def apply(p, who, action, a, file=None):
             raise RuleError('清单里已有“%s”' % item['title'])
         revise(p, who, '添加必交件 ' + item['title'])
         p['items'].append(item)
+        return
+    if action in ('submit_read', 'drop_read', 'undrop_read'):
+        if 'reads' not in p:
+            p.update(reads={}, read_dropped={})
+        if p['sealed']:
+            raise RuleError('这一稿已经签章，读标登记不能再改。确有遗漏请直接添加必交件（会回到新的一稿）')
+        if action == 'submit_read':
+            items = []
+            for line in str(a.get('text') or '').splitlines():
+                parts = [x.strip() for x in re.split(r'[|｜\t]', line.strip(), 1)]
+                if parts[0] and not any(same_item(parts[0], i['title']) for i in items):
+                    items.append({'title': parts[0][:80], 'source': (parts[1] if len(parts) > 1 else '')[:120]})
+            if not items:
+                raise RuleError('请把你读到的要求一行一项写下来')
+            again = who in p['reads']
+            p['reads'][who] = {'time': now(), 'items': items}
+            record(p, who, '%s读标结果：%d 项要求' % ('更新' if again else '登记', len(items)))
+        elif action == 'drop_read':
+            title, reason = need(a.get('title'), '要求名称'), need(a.get('reason'), '不需要的原因')
+            if not any(same_item(title, r['title']) for r in read_gaps(p)):
+                raise RuleError('这一项已经有着落了，请刷新')
+            p['read_dropped'][title] = {'who': who, 'reason': reason[:200], 'time': now()}
+            record(p, who, '读标核对：“%s”不列入必交件，原因：%s' % (title, reason[:200]))
+        else:
+            title = need(a.get('title'), '要求名称')
+            if p['read_dropped'].pop(title, None) is None:
+                raise RuleError('没有这一项')
+            record(p, who, '读标核对：“%s”恢复为待处理' % title)
         return
     if action in ('remove_item', 'request_item', 'set_evidence'):
         try:
@@ -230,6 +294,7 @@ def view(p):
     """给页面用的完整状态：项目本身 + 规则算出的结论。"""
     out = dict(p)
     out['item_status'] = [item_status(i, p['deadline']) for i in p['items']]
+    out['read_table'] = read_table(p)
     out['print_blockers'] = print_blockers(p)
     out['submission_blockers'] = submission_blockers(p)
     out['channels'] = sorted({i['channel'] for i in p['items']}, key=CHANNELS.index)

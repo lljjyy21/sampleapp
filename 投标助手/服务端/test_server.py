@@ -60,6 +60,40 @@ assert not os.path.exists(os.path.join(dirs['资料库'], 'x.txt'))
 assert call('POST', '/api/upload', dict(up, lib='项目库', path=''), b'x', **K)[0] == 400
 assert call('POST', '/api/mkdir', {'lib': '图片库', 'path': '', 'name': '2026 新款'}, **K)[0] == 200
 
+# 缺项的登记请求不能把已有的有效期清掉
+assert call('POST', '/api/meta', {'lib': '资料库', 'path': '资质证书/质量体系证书.pdf'}, {'expires': None, 'note': None}, **K)[0] == 400
+assert call('POST', '/api/meta', {'lib': '资料库', 'path': '资质证书/质量体系证书.pdf'}, {'note': 'x'}, **K)[0] == 400
+assert call('GET', '/api/list', {'lib': '资料库', 'q': '质量体系证书.pdf'})[1][0]['expires'] == '2027-06-30'
+
+# 台账导入：先看对照结果（不保存），确认后一次写入；到期提醒按今天算
+import datetime, test_ledger
+day = lambda n: (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
+call('POST', '/api/upload', {'lib': '资料库', 'path': '资质证书', 'name': '营业执照.jpg'}, b'jpg', **K)
+call('POST', '/api/upload', {'lib': '资料库', 'path': '检测报告', 'name': '面料检测报告2026.pdf'}, b'%PDF-1.4', **K)
+book = os.path.join(d, '台账.xlsx')
+test_ledger.make_xlsx(book, [('证书', [['证书名称', '有效期至', '备注'], ['营业执照', '长期', ''], ['面料检测报告2026', day(20), '到期前送检'],
+                                     ['质量体系证书', day(-3), ''], ['环保证书', '2030-01-01', '']])])
+raw = open(book, 'rb').read()
+assert call('POST', '/api/ledger/preview', {'lib': '资料库', 'name': '台账.xlsx'}, raw, who='')[0] == 401
+assert call('POST', '/api/ledger/preview', {'lib': '图片库', 'name': '台账.xlsx'}, raw, **K)[0] == 400
+assert call('POST', '/api/ledger/preview', {'lib': '资料库', 'name': '台账.xls'}, raw, **K)[0] == 400
+assert '不是有效的 Excel' in call('POST', '/api/ledger/preview', {'lib': '资料库', 'name': '台账.xlsx'}, b'x', **K)[1]['error']
+pv = call('POST', '/api/ledger/preview', {'lib': '资料库', 'name': '台账.xlsx'}, raw, **K)[1]
+assert [(x['name'], x['status'], len(x['paths'])) for x in pv['rows']] == [('营业执照', '匹配', 1), ('面料检测报告2026', '匹配', 1), ('质量体系证书', '匹配', 1), ('环保证书', '没找到文件', 0)], pv   # 名称完全相同的优先，不和“质量体系证书（2）”混
+assert call('GET', '/api/list', {'lib': '资料库', 'q': '面料'})[1][0]['expires'] == ''                 # 只看不存
+items = [{'path': x['paths'][0], 'expires': x['expires'], 'note': x['note']} for x in pv['rows'][:3]]
+assert call('POST', '/api/ledger/apply', {'lib': '资料库'}, {'items': items + [{'path': '没有.pdf', 'expires': day(1)}]}, **K)[0] == 404
+assert call('POST', '/api/ledger/apply', {'lib': '资料库'}, {'items': [dict(items[1], expires='明年')]}, **K)[0] == 400
+assert call('GET', '/api/list', {'lib': '资料库', 'q': '面料'})[1][0]['expires'] == ''                 # 有一条不对就整批不写
+assert call('POST', '/api/ledger/apply', {'lib': '资料库'}, {'items': items}, **K)[1]['count'] == 3
+e = {x['name']: x for x in call('GET', '/api/list', {'lib': '资料库', 'q': ''})[1] + call('GET', '/api/list', {'lib': '资料库', 'q': '.'})[1]}
+assert e['面料检测报告2026.pdf']['expires'] == day(20) and e['面料检测报告2026.pdf']['note'] == '到期前送检' and e['营业执照.jpg']['note'] == '长期有效'
+assert e['质量体系证书.pdf']['expired'] and e['质量体系证书.pdf']['note'] == 'ISO9001'                 # 台账没写备注：原来的备注留着
+assert call('POST', '/api/ledger/preview', {'lib': '资料库', 'name': '台账.xlsx'}, raw, **K)[1]['rows'][1]['same']
+x = call('GET', '/api/expiring')[1]
+assert [(i['name'], i['days']) for i in x['list']] == [('质量体系证书.pdf', -3), ('面料检测报告2026.pdf', 20)] and (x['expired'], x['d30'], x['d90']) == (1, 1, 0), x
+call('POST', '/api/meta', {'lib': '资料库', 'path': '资质证书/质量体系证书.pdf'}, {'expires': '2027-06-30', 'note': 'ISO9001'}, **K)   # 恢复，后面的用例要用
+
 # 项目：从资料库选凭据（带出有效期）、VI 统一并登记、PDF 校验、并发冲突
 assert call('POST', '/api/project/new', body={'title': '缺招标方', 'deadline': '2026-12-31'}, **K)[0] == 422
 pid = call('POST', '/api/project/new', body={'title': '接口回归 · 一标段', 'deadline': '2026-12-31', 'customer': '甲银行'}, **K)[1]['id']
@@ -70,6 +104,19 @@ stale = p
 p = act(p, action='set_evidence', index=0, lib='资料库', path='资质证书/质量体系证书.pdf')[1]
 assert p['items'][0]['evidence']['expires'] == '2027-06-30' and p['item_status'] == ['已收件']
 assert act(stale, action='request_item', index=0)[0] == 409                      # 旧页面操作被拒
+
+# 读标双人核对：各读各的——自己没登记之前，看不到别人读到了什么
+assert any('读标要两个人各自登记' in x for x in p['print_blockers'])
+p = act(p, action='submit_read', body={'text': '质量体系证书｜附件二\n业绩合同'})[1]
+assert p['read_mine'] and p['reads']['经办甲']['count'] == 2 and len(p['reads']['经办甲']['items']) == 2 and len(p['read_table']) == 2
+other = call('GET', '/api/project', {'id': pid}, who='复读戊')[1]
+assert not other['read_mine'] and other['reads']['经办甲']['count'] == 2 and other['reads']['经办甲']['items'] == [] and other['read_table'] == []
+assert '业绩合同' not in json.dumps(other, ensure_ascii=False).replace(json.dumps(other['history'], ensure_ascii=False), '')
+p = act(p, who='复读戊', action='submit_read', body={'text': '质量体系证书复印件'})[1]
+assert p['read_mine'] and [(r['title'], r['by'], bool(r['listed'])) for r in p['read_table']] == [('质量体系证书复印件', ['复读戊', '经办甲'], True), ('业绩合同', ['经办甲'], False)]
+assert any('有 1 项还没有着落' in x for x in p['print_blockers'])
+p = act(p, action='drop_read', title='业绩合同', reason='本次招标不评业绩')[1]
+assert not any('读标' in x for x in p['print_blockers']) and p['read_table'][1]['dropped']['who'] == '经办甲'
 old = os.path.join(d, '旧格式.docx'); test_vi.old_docx(old)
 r = call('POST', '/api/vi/unify', {'id': pid, 'seq': p['seq'], 'name': '合卷稿.docx', 'project': '接口回归', 'cover': 'add'}, open(old, 'rb').read(), **K)[1]
 assert r['check']['ok'] and r['content_unchanged'] and r['project']['vi']['total'] == 0 and r['name'].endswith('合卷稿_新版VI.docx')

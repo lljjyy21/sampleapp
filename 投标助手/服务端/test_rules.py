@@ -22,6 +22,32 @@ apply(p, '经办甲', 'add_item', {'title': '检测报告', 'source': '附件二
 apply(p, '经办甲', 'add_item', {'title': '参评样衣', 'source': '第三章', 'owner': '设计丙', 'due': '2026-12-25', 'channel': '样衣'})
 assert '清单里已有' in refused(p, '经办甲', 'add_item', {'title': '检测报告', 'source': 'x', 'owner': 'x', 'due': 'x', 'channel': '电子'})
 
+# 读标双人核对：两个人各自登记读到的要求；并在一起后，每一项要么在清单里，要么写明为什么不需要
+from rules import read_table, same_item
+assert same_item('营业执照', '营业执照 复印件') and same_item('检测报告', '男西服检测报告（附件二）') and not same_item('样衣', '参评样衣') and not same_item('', '检测报告')
+assert any('读标要两个人各自登记' in r and '已有 0 人' in r for r in print_blockers(p))
+assert '一行一项' in refused(p, '经办甲', 'submit_read', {'text': ' \n'})
+apply(p, '经办甲', 'submit_read', {'text': '检测报告｜附件二第8页\n参评样衣 | 第三章\n检测 报告\n'})
+assert p['reads']['经办甲']['items'] == [{'title': '检测报告', 'source': '附件二第8页'}, {'title': '参评样衣', 'source': '第三章'}]     # 同一项写两遍只算一项
+apply(p, '经办甲', 'submit_read', {'text': '检测报告｜附件二第8页\n参评样衣｜第三章'})
+assert any('已有 1 人' in r for r in print_blockers(p)) and p['history'][-1]['action'].startswith('更新读标结果')        # 同一个人交两次还是一个人
+apply(p, '复读戊', 'submit_read', {'text': '男西服检测报告\n参评样衣两套\n投标保证金回单｜第二章 2.3\n业绩合同'})
+t = {r['title']: r for r in read_table(p)}
+assert t['男西服检测报告']['by'] == ['复读戊', '经办甲'] and t['男西服检测报告']['listed'] == '检测报告' and t['投标保证金回单']['by'] == ['复读戊'] and not t['业绩合同']['listed']
+assert any('有 2 项还没有着落' in r for r in print_blockers(p))
+assert '已经有着落' in refused(p, '经办甲', 'drop_read', {'title': '检测报告', 'reason': '重复'})
+assert '不需要的原因' in refused(p, '经办甲', 'drop_read', {'title': '业绩合同', 'reason': ' '})
+apply(p, '经办甲', 'drop_read', {'title': '业绩合同', 'reason': '本次招标不评业绩'})
+assert any('有 1 项还没有着落' in r for r in print_blockers(p)) and read_table(p)[-1]['dropped']['reason'] == '本次招标不评业绩'
+apply(p, '复读戊', 'undrop_read', {'title': '业绩合同'})
+assert any('有 2 项还没有着落' in r for r in print_blockers(p)) and '没有这一项' in refused(p, '复读戊', 'undrop_read', {'title': '业绩合同'})
+apply(p, '经办甲', 'drop_read', {'title': '业绩合同', 'reason': '本次招标不评业绩'})
+apply(p, '经办甲', 'add_item', {'title': '投标保证金回单', 'source': '第二章 2.3', 'owner': '财务庚', 'due': '2026-12-22', 'channel': '电子'})
+apply(p, '经办甲', 'set_evidence', {'index': 2}, f('保证金回单.pdf'))
+assert not any('读标' in r for r in print_blockers(p))
+old = dict(p); old.pop('reads'); old.pop('read_dropped')
+assert not any('读标' in r for r in print_blockers(old))          # 以前建的项目没有读标登记：不拦
+
 # 只申请不算到件
 apply(p, '经办甲', 'request_item', {'index': 0})
 assert item_status(p['items'][0], p['deadline']) == '等回件' and '检测报告已申请，等回件' in print_blockers(p)
@@ -59,6 +85,7 @@ assert print_blockers(p) == []
 # 签章、放行、按介质回执
 assert '请先登记签毕件' in refused(p, '授权己', 'release')
 apply(p, '经办甲', 'seal', {}, f('签毕.pdf'))
+assert '已经签章' in refused(p, '复读戊', 'submit_read', {'text': '漏掉的一项'})       # 签章后读标登记不能再改
 assert '尚未授权放行' in refused(p, '经办甲', 'receipt', {'channel': '电子'}, f('回执.pdf'))
 apply(p, '授权己', 'release', {})
 assert '不在本标段要求内' in refused(p, '经办甲', 'receipt', {'channel': '纸件'}, f('回执.pdf'))
@@ -101,4 +128,4 @@ apply(q, '经办甲', 'set_customer', {'customer': '丙银行'})
 assert q['vi'] is None and q['draft'] is None                  # 招标方变了，客户名要重查
 apply(q, '经办甲', 'set_vi', {'total': 0, 'content': CLEAN}, f('合卷2.docx'))
 assert '没有需要核对' in refused(q, '经办甲', 'confirm_content', {'reason': 'x'})
-print('收件、有效期、VI 格式、双人独立复核、多介质回执和改稿失效场景通过')
+print('读标双人核对、收件、有效期、VI 格式、双人独立复核、多介质回执和改稿失效场景通过')

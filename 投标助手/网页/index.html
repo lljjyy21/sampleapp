@@ -98,7 +98,8 @@ function pickFile(accept,multiple){return new Promise(ok=>{
   i.onchange=()=>{const files=[...i.files];i.remove();ok(files);};
   i.addEventListener('cancel',()=>{i.remove();ok([]);});
   i.click();});}
-function dialog(html){const d=$('dlg');d.className='';d.innerHTML=html;if(!d.open)d.showModal();return d;}
+function dialog(html){const d=$('dlg');d.className='';d.onclose=null;d.onclick=null;d.returnValue='';   // 弹窗是同一个：上一个弹窗留下的“关闭后保存”不能带到下一个
+  d.innerHTML=html;if(!d.open)d.showModal();return d;}
 
 // ---------- 框架 ----------
 async function boot(){
@@ -417,7 +418,7 @@ async function showLib(){
   const parts=cur?cur.split('/'):[];
   const crumbs=`<span class="crumbs"><button data-go="">${lib}</button>${parts.map((p,i)=>` / <button data-go="${h(parts.slice(0,i+1).join('/'))}">${h(p)}</button>`).join('')}</span>`;
   const tools=`<p><label class="row">查找<input id="q" value="${h(q)}" placeholder="文件名或备注" size="18"></label>
-    <button id="up">上传文件到这里</button> <button id="mk" class="ghost">新建文件夹</button></p>
+    <button id="up">上传文件到这里</button> <button id="mk" class="ghost">新建文件夹</button>${lib==='图片库'?'':' <button id="ledger" class="ghost">从台账表格导入有效期</button>'}</p>
     <p class="muted">主机上的位置：<span class="path">${h(state.dirs[lib]+(cur?'/'+cur:''))}</span></p>`;
   const actions=e=>e.dir?'':`<button class="ghost" data-open="${h(e.path)}">打开</button><button class="ghost" data-dl="${h(e.path)}">下载</button>`
     +(lib!=='图片库'?`<button class="ghost" data-meta="${h(e.path)}">有效期/备注</button>`:'')
@@ -432,7 +433,8 @@ async function showLib(){
       ${lib==='图片库'?'':`<td>${e.expires?`<span class="tag ${e.expired?'bad':'ok'}">${e.expired?'已过期 ':'有效至 '}${e.expires}</span>`:''} <span class="muted">${h(e.note)}</span></td>`}
       <td class="act">${actions(e)}</td></tr>`).join('')}</table>`;
   }
-  $('main').innerHTML=`<section><h1>${lib}</h1>${crumbs}${tools}${list.length?body:`<p class="muted">${q?'没有找到。':'这里还没有文件。'}</p>`}</section>`;
+  $('main').innerHTML=`${lib==='图片库'?'':await expiryBox()}<section><h1>${lib}</h1>${crumbs}${tools}${list.length?body:`<p class="muted">${q?'没有找到。':'这里还没有文件。'}</p>`}</section>`;
+  if($('ledger'))$('ledger').onclick=()=>ledgerDialog(lib);
   $('q').onchange=()=>{search[lib]=$('q').value.trim();showLib();};
   $('up').onclick=guard(async()=>{
     const files=await pickFile('',true);if(!files.length)return;
@@ -452,6 +454,50 @@ async function showLib(){
       dg.onclose=guard(async()=>{if(dg.returnValue!=='ok')return;const f=new FormData(dg.querySelector('form'));
         await api('POST','/api/meta',{lib,path:d.meta},{expires:f.get('expires'),note:f.get('note')});showLib();});
     }
+  });
+}
+
+// ---------- 到期提醒、台账导入 ----------
+async function expiryBox(){
+  let e;try{e=await api('GET','/api/expiring');}catch(x){return '';}
+  if(!e.list.length)return '';
+  const when=d=>d<0?`<span class="tag bad">已过期 ${-d} 天</span>`:d<=30?`<span class="tag warn">还有 ${d} 天</span>`:`还有 ${d} 天`;
+  return `<section id="expiry"><h2>资料到期提醒</h2>
+   <p>${e.expired?`<b>已过期 ${e.expired} 份</b>　`:''}${e.d30?`<b>30 天内到期 ${e.d30} 份</b>　`:''}${e.d90?`90 天内到期 ${e.d90} 份`:''}
+    <span class="muted">过期的资料登记为凭据时会被拦住，请提前找档案室换新。</span></p>
+   <details ${e.expired||e.d30?'open':''}><summary>看是哪些</summary><table><tr><th>资料</th><th style="width:80px">在哪个库</th><th style="width:110px">有效期至</th><th style="width:130px"></th></tr>
+   ${e.list.map(x=>`<tr><td>${h(x.path)}</td><td>${x.lib}</td><td>${x.expires}</td><td>${when(x.days)}</td></tr>`).join('')}</table></details></section>`;
+}
+function ledgerDialog(lib){
+  const d=dialog(`<h2>从台账表格导入有效期（${lib}）</h2>
+   <p class="muted">选档案室的台账（Excel .xlsx 或 CSV）。表格里要有一列资料名称、一列有效期，可以有备注和编号列；一个文件里有几张表都会读。
+    程序按名称把每一行对到${lib}里的文件上，<b>先给你看对照结果，点了导入才保存</b>。</p>
+   <p><button id="lgPick" type="button">选择台账表格</button></p><div id="lgOut"></div>
+   <form method="dialog"><p><button class="ghost">关闭</button></p></form>`);
+  d.classList.add('wide');
+  $('lgPick').onclick=guard(async()=>{
+    const [f]=await pickFile('.xlsx,.csv');if(!f)return;
+    $('lgOut').innerHTML='<p class="muted">正在读 …</p>';
+    let r;try{r=await api('POST','/api/ledger/preview',{lib,name:f.name},f);}catch(e){$('lgOut').innerHTML='';throw e;}
+    const rows=r.rows,n=k=>rows.filter(x=>x.status===k).length,fresh=rows.filter(x=>x.status==='匹配'&&!x.same).length;
+    const cell=(x,i)=>x.status==='匹配'?(x.same?'<span class="muted">已是最新</span>':`<label class="row"><input type="checkbox" data-lg="${i}" checked> 导入</label>`)
+      :x.status==='多个文件'?`<select data-pick="${i}"><option value="">对上了 ${x.paths.length} 个文件，请挑一个</option>${x.paths.map(p=>`<option>${h(p)}</option>`).join('')}</select>`
+      :`<span class="tag warn">${x.status}</span>`;
+    $('lgOut').innerHTML=`<p>读了 ${r.sheets.length} 张表（${h(r.sheets.join('、'))}）共 ${rows.length} 行：<b>对上 ${n('匹配')} 行</b>${fresh<n('匹配')?`（其中 ${n('匹配')-fresh} 行和现在登记的一样）`:''}
+      ${n('多个文件')?`，要你挑文件的 ${n('多个文件')} 行`:''}${n('没找到文件')?`，库里没找到文件的 ${n('没找到文件')} 行`:''}${n('日期看不懂')?`，日期看不懂的 ${n('日期看不懂')} 行`:''}${n('没填有效期')?`，没填有效期的 ${n('没填有效期')} 行`:''}。
+      ${r.skipped.length?`<span class="muted">没认出表头、跳过的表：${h(r.skipped.join('、'))}。</span>`:''}</p>
+     <div style="max-height:46vh;overflow:auto"><table><tr><th>台账里的名称</th><th style="width:150px">有效期</th><th>对到的文件</th><th style="width:210px"></th></tr>
+     ${rows.map((x,i)=>`<tr><td>${h(x.name)}<br><span class="muted">${h(x.sheet)} 第 ${x.line} 行</span></td>
+       <td>${x.expires||(x.note.startsWith('长期')?'长期有效':'')||'<span class="muted">'+h(x.raw||'（空）')+'</span>'}${x.now&&x.now!==x.expires?`<br><span class="muted">现在登记：${x.now}</span>`:''}</td>
+       <td>${x.status==='匹配'?h(x.paths[0]):x.status==='没找到文件'?'<span class="muted">库里没有名称相近的文件：先上传文件，或把文件名改得和台账一致</span>':x.status==='日期看不懂'?'<span class="muted">请在表格里把有效期写成 2027-06-30 这样</span>':''}${x.note&&x.status==='匹配'?`<br><span class="muted">备注：${h(x.note)}</span>`:''}</td>
+       <td>${cell(x,i)}</td></tr>`).join('')}</table></div>
+     <p style="margin-top:10px"><button id="lgGo" type="button">把勾选的导入</button> <span class="muted">没勾、没挑文件的行不会动。</span></p>`;
+    $('lgGo').onclick=guard(async()=>{
+      const items=[];
+      rows.forEach((x,i)=>{const c=$('lgOut').querySelector(`[data-lg="${i}"]`),s=$('lgOut').querySelector(`[data-pick="${i}"]`);
+        if(c&&c.checked)items.push({path:x.paths[0],expires:x.expires,note:x.note});else if(s&&s.value)items.push({path:s.value,expires:x.expires,note:x.note});});
+      if(!items.length)return notice('没有勾选要导入的行',true);
+      const done=await api('POST','/api/ledger/apply',{lib},{items});d.close();notice('已导入 '+done.count+' 份资料的有效期');showLib();});
   });
 }
 
@@ -480,7 +526,7 @@ function chooseFromLib(lib,filter){
 // ---------- 项目 ----------
 async function showProjects(){
   const list=await api('GET','/api/projects');
-  $('main').innerHTML=`<section><h1>投标项目</h1>
+  $('main').innerHTML=`${await expiryBox()}<section><h1>投标项目</h1>
    ${list.length?`<table><tr><th>项目及标段</th><th style="width:110px">递交截止</th><th style="width:70px">稿次</th><th>下一步</th><th></th></tr>
    ${list.map(p=>`<tr><td>${h(p.title)}</td><td>${p.deadline}${!p.done&&p.deadline<state.today?' <span class="tag bad">已过期</span>':''}</td><td>第 ${p.revision} 稿</td>
      <td>${p.done?'<span class="tag ok">递交完成</span>':h(p.next)+(p.left>1?` <span class="muted">等 ${p.left} 项</span>`:'')}</td>
@@ -501,6 +547,33 @@ async function act(action,args,file){
   project=await api('POST','/api/project/act',params,file||undefined);
   notice('已保存');showProject();
 }
+function readBox(p){
+  if(!p.reads)return '';        // 0.8 以前建的项目
+  const names=Object.keys(p.reads),who=names.map(k=>`${h(k)}（${p.reads[k].count} 项，${h(p.reads[k].time.slice(5,16))}）`).join('、');
+  let body;
+  if(!p.read_mine)body=`<p class="muted">${names.length?'已登记：'+who+'。':'还没有人登记。'}为了各读各的，你登记了自己读到的要求之后，才能看到别人读到了什么。</p>`;
+  else if(names.length<2)body=`<p class="muted">已登记：${who}。还要一位同事在他自己的电脑上打开本项目，登记他读到的要求。</p>`;
+  else body=`<p class="muted">已登记：${who}。两人读到的要求并在一起，每一项要么在上面的清单里，要么写明为什么不需要。</p>
+    <table><tr><th>读到的要求</th><th style="width:150px">谁读到</th><th>着落</th></tr>
+    ${p.read_table.map((r,i)=>`<tr><td>${h(r.title)}${r.source?` <span class="muted">${h(r.source)}</span>`:''}</td>
+      <td>${r.by.length>1?h(r.by.join('、')):`<span class="tag warn">只有${h(r.by[0])}读到</span>`}</td>
+      <td class="act" style="text-align:left">${r.listed?`<span class="tag ok">在清单：${h(r.listed)}</span>`
+        :r.dropped?`不列入：${h(r.dropped.reason)} <span class="muted">${h(r.dropped.who)}</span> <button class="ghost" data-undrop="${i}">恢复</button>`
+        :`<span class="tag bad">没着落</span> <button data-readadd="${i}">加入清单</button><button class="ghost" data-readdrop="${i}">不需要</button>`}</td></tr>`).join('')}</table>`;
+  return `<div id="reads" style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px"><p><b>读标核对（两人各自登记）</b></p>${body}
+    <p><button type="button" class="ghost" id="readMine">${p.read_mine?'修改我读到的要求':'登记我读到的要求'}</button></p></div>`;
+}
+function readDialog(){
+  const mine=(project.reads[myName()]||{}).items||[];
+  const d=dialog(`<h2>登记我读到的要求</h2>
+   <p class="muted">自己通读招标文件，把要交的材料、要响应的要求一行一项写下来；出处写在“｜”后面（可以不写）。<b>不要照抄同事的或 AI 列的</b>，两个人各读各的才查得出漏项。</p>
+   <textarea id="rdText" rows="12" placeholder="营业执照复印件｜第三章 3.1
+法定代表人授权书｜第三章 3.2
+男西服样衣两套｜第五章">${h(mine.map(x=>x.title+(x.source?'｜'+x.source:'')).join('\n'))}</textarea>
+   <p><button id="rdGo" type="button">保存</button></p><form method="dialog"><p><button class="ghost">关闭</button></p></form>`);
+  $('rdGo').onclick=guard(async()=>{
+    project=await api('POST','/api/project/act',{id:project.id,seq:project.seq,action:'submit_read'},{text:$('rdText').value});d.close();notice('已登记');showProject();});
+}
 async function upload(action,accept,args){const [f]=await pickFile(accept);if(f)await act(action,args||{},f);}
 function showProject(){
   const p=project,pb=p.print_blockers,sb=p.submission_blockers,tagOf={已收件:'ok',等回件:'warn',待申请:'',凭据将过期:'bad'};
@@ -515,6 +588,7 @@ function showProject(){
    ${p.items.map((it,i)=>`<tr><td>${h(it.title)}</td><td>${h(it.source)}</td><td>${h(it.owner)}</td><td>${h(it.due)}</td><td>${it.channel}</td>
      <td><span class="tag ${tagOf[p.item_status[i]]}">${p.item_status[i]}</span> ${fileLink(it.evidence)}${it.evidence&&it.evidence.expires?` <span class="muted">有效至 ${h(it.evidence.expires)}</span>`:''}${!it.evidence&&it.requested?` <span class="muted">${h(it.requested.slice(5,16))} 已申请</span>`:''}</td>
      <td class="act"><button data-lib="${i}">从资料库选</button><button class="ghost" data-up="${i}">上传文件</button><button class="ghost" data-req="${i}">申请资料</button><button class="ghost" data-del="${i}">移除</button></td></tr>`).join('')}</table>`:'<p class="muted">先把招标文件要求交的每一项登记进来。</p>'}
+   ${readBox(p)}
    <form id="add" style="margin-top:12px"><label>章节或交付物<input name="title" required placeholder="男西服检测报告"></label><label>条款或模板出处<input name="source" required placeholder="附件二，第 8 页"></label>
    <label>负责人<input name="owner" required size="8"></label><label>内部截止<input type="date" name="due" required max="${p.deadline}"></label>
    <label>递交介质<select name="channel"><option>电子</option><option>纸件</option><option>样衣</option></select></label><button>添加必交件</button> <button type="button" class="ghost" id="tender">让 AI 读招标文件，列出候选</button></form>
@@ -547,10 +621,13 @@ function showProject(){
     if(d.lib){const f=await chooseFromLib('资料库');if(f)await act('set_evidence',{index:d.lib},f);}
     else if(d.up){const [f]=await pickFile('');if(!f)return;const ex=(prompt('这份凭据的有效期至（如 2027-06-30；没有有效期直接点确定）')||'').trim();await act('set_evidence',{index:d.up,expires:ex},f);}
     else if(d.req)await act('request_item',{index:d.req});
+    else if(d.readadd!==undefined){const r=p.read_table[d.readadd],f=$('add');f.title.value=r.title;f.source.value=r.source;f.owner.focus();notice('已把这一项填到下面，补上负责人和内部截止后点“添加必交件”');}
+    else if(d.readdrop!==undefined){const r=p.read_table[d.readdrop],why=(prompt('“'+r.title+'”为什么不用列入必交件？（会记入项目记录）')||'').trim();if(why)await act('drop_read',{title:r.title,reason:why});}
+    else if(d.undrop!==undefined)await act('undrop_read',{title:p.read_table[d.undrop].dropped.title});
     else if(d.del&&confirm('移除此项并让本稿重新核验？'))await act('remove_item',{index:d.del});
   });
   $('viUnify').onclick=()=>{viProject=true;tab='vi';render();};
-  $('asm').onclick=guard(assembleDialog);$('tender').onclick=tenderDialog;
+  $('asm').onclick=guard(assembleDialog);$('tender').onclick=tenderDialog;if($('readMine'))$('readMine').onclick=readDialog;
   if($('paraFind'))$('paraFind').onclick=()=>findParaDialog('');
   if($('aiCheck'))$('aiCheck').onclick=guard(async()=>{if(!confirm('整份 Word 稿的文字会发给 AI 服务通读一遍，大标书要几分钟，并按用量计费。继续吗？'))return;
     $('aiCheck').disabled=true;notice('AI 正在通读全文，请不要关闭页面 …');
