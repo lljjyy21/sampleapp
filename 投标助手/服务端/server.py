@@ -499,12 +499,6 @@ class Handler(BaseHTTPRequestHandler):
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
                             'today': time.strftime('%Y-%m-%d'), 'version': '0.4', 'login': self.login_state(),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
-        elif login_on() and not self.is_host() and not self.me():   # 开启登录后，查看也要先登录；主机本机除外
-            raise Refuse('请先用手机号登录后再查看', 401)
-        elif path == '/api/search':
-            self.send_json({'results': get_index().search((q.get('q') or '').strip(), q.get('lib') or None), 'status': get_index().status()})
-        elif path == '/api/search/status':
-            self.send_json(get_index().status())
         elif path == '/api/login/admin':
             self.host_only()
             a, sms = get_auth(), dict(login_cfg().get('sms') or {})
@@ -513,6 +507,12 @@ class Handler(BaseHTTPRequestHandler):
                             'roster': [{'phone': k, 'name': v['name']} for k, v in sorted(a.roster().items(), key=lambda x: x[1]['name'])]})
         elif path == '/api/vi':
             self.send_json(vi.load_vi())
+        elif login_on() and not self.me():   # 开启登录后，查看也要先登录，主机也一样；主机不登录只能进设置
+            raise Refuse('请先用手机号登录后再查看', 401)
+        elif path == '/api/search':
+            self.send_json({'results': get_index().search((q.get('q') or '').strip(), q.get('lib') or None), 'status': get_index().status()})
+        elif path == '/api/search/status':
+            self.send_json(get_index().status())
         elif path == '/api/list':
             self.send_json(list_lib(q.get('lib'), q.get('path'), (q.get('q') or '').strip()))
         elif path == '/api/file':

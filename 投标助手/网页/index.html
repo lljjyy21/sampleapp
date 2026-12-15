@@ -109,7 +109,7 @@ async function refreshState(){state=await api('GET','/api/state');render();}
 function drawMe(){
   const on=state.login&&state.login.on,me=on&&state.login.me;
   $('who').hidden=on;$('key').hidden=on||!state.need_key;
-  $('meText').textContent=on?(me?me.name+'（'+me.phone+'）':(state.is_host?'主机，未登录：可查看，修改需登录':'未登录')):'我是';
+  $('meText').textContent=on?(me?me.name+'（'+me.phone+'）':(state.is_host?'主机，未登录：只能进设置':'未登录')):'我是';
   $('loginBtn').hidden=!on||!!me;$('logoutBtn').hidden=!me;
 }
 // ---------- 手机号 + 验证码登录 ----------
@@ -132,8 +132,9 @@ function render(){
   if(state&&state.company)$('footCo').textContent=state.company;
   $('main').onclick=null;
   drawMe();
-  const locked=state.configured&&state.login&&state.login.on&&!state.login.me&&!state.is_host;
+  const locked=state.configured&&state.login&&state.login.on&&!state.login.me;
   $('gs').hidden=locked;
+  if(locked&&state.is_host){project=null;tab='settings';$('nav').innerHTML='<button data-tab="settings" class="on">设置</button>';return showSettings();}
   if(locked){$('nav').innerHTML='';project=null;$('main').innerHTML='<section><h2>请先登录</h2><p>查看项目、资料库、模板库、图片库和搜索，都需要先用手机号登录。只有管理员加进人员名单的手机号可以登录。</p><p><button id="gateLogin">手机号登录</button></p></section>';$('gateLogin').onclick=showLogin;return;}
   $('nav').innerHTML=TABS.map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'on':''}" ${!state.configured&&k!=='settings'?'disabled':''}>${n}</button>`).join('');
   ({projects:project?showProject:showProjects,vi:showVi,settings:showSettings,search:showSearch}[tab]||showLib)();

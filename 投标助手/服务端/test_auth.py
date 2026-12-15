@@ -111,7 +111,7 @@ def login(phone):
 ck = login('13800000001')
 assert call('GET', '/api/state', cookie=ck)[1]['login']['me'] == {'name': '经办甲', 'phone': '138****0001'}
 pid = call('POST', '/api/project/new', new, cookie=ck, who='冒名者')[1]['id']
-p = call('GET', '/api/project', params={'id': pid})[1]
+p = call('GET', '/api/project', params={'id': pid}, cookie=ck)[1]
 assert p['history'][0]['who'] == '经办甲'                                              # 记录的是登录的人，不是页面上填的
 assert call('POST', '/api/login/verify', {'phone': '13800000002', 'code': '000000'})[0] == 400
 
@@ -121,7 +121,7 @@ remote = [True]
 server.Handler.is_host = lambda self: not remote[0]
 for path, params in [('/api/projects', None), ('/api/project', {'id': pid}), ('/api/list', {'lib': '资料库', 'path': ''}),
                      ('/api/file', {'lib': '资料库', 'path': '机密.txt'}), ('/api/search', {'q': '报价'}),
-                     ('/api/search/status', None), ('/api/vi', None)]:
+                     ('/api/search/status', None)]:
     assert call('GET', path, params=params)[0] == 401, path                           # 未登录
     assert call('GET', path, params=params, cookie='bid_session=forged')[0] == 401, path
 assert call('GET', '/api/state')[0] == 200                                             # 页面仍能知道“需要登录”
@@ -129,7 +129,10 @@ assert call('GET', '/api/projects', cookie=ck)[0] == 200                        
 assert call('GET', '/api/list', params={'lib': '资料库', 'path': ''}, cookie=ck)[0] == 200
 assert call('GET', '/api/login/admin', cookie=ck)[0] == 403                            # 登录的人也看不到名单和验证码
 remote[0] = False
-assert call('GET', '/api/projects')[0] == 200                                          # 主机本机不登录也能查看
+assert call('GET', '/api/projects')[0] == 401                                          # 主机本机不登录也不能查看
+assert call('GET', '/api/file', params={'lib': '资料库', 'path': '机密.txt'})[0] == 401
+assert call('GET', '/api/login/admin')[0] == 200 and call('GET', '/api/vi')[0] == 200   # 但仍能进设置管名单、看验证码
+assert call('GET', '/api/projects', cookie=ck)[0] == 200                               # 主机登录后可查看
 ck2 = login('13800000002')
 assert call('POST', '/api/logout', {}, cookie=ck2)[0] == 200
 assert call('GET', '/api/state', cookie=ck2)[1]['login']['me'] is None                 # 退出后凭证失效
