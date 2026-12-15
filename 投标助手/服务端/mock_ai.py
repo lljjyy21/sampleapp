@@ -14,6 +14,10 @@ def answer(system, user):
         if len(set(days)) >= 2:
             out.append({'问题': '交货期前后说法不一致', '原文1': days[0], '原文2': [d for d in days if d != days[0]][0]})
         return '检查结果如下：\n```json\n' + json.dumps(out, ensure_ascii=False) + '\n```'
+    if '履约专员' in system:  # 找承诺：带“承诺、保证、质保期、交货期”的句子，外加一条原话是编的
+        out = [{'承诺': m.group(0).strip()[:40], '原话': m.group(0).strip(), '期限': (re.search(r'\d+\s*(天|小时|年|个月)', m.group(0)) or re.search('', '')).group(0)}
+               for m in re.finditer(r'[^。；\n]{0,30}(承诺|保证|质保期|交货期)[^。；\n]{2,30}', user)]
+        return json.dumps(out + [{'承诺': '免费提供十年备件', '原话': '标书里并没有写这句话一二三四', '期限': '十年'}], ensure_ascii=False)
     if '投标专员' in system:  # 读标：按“须提供/应提交”找，外加一条出处是编的
         out = [{'名称': m.group(2).strip('。；，、 '), '出处': m.group(0), '介质': '样衣' if '样' in m.group(2) else '电子'}
                for m in re.finditer(r'(须提供|应提交|须提交)([^。；\n]{2,30})', user)]

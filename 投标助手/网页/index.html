@@ -379,6 +379,21 @@ function tenderDialog(){
   $('tFile').onclick=guard(async()=>{const [f]=await pickFile('.docx,.pdf,.txt,.md');if(f)await run(()=>api('POST','/api/ai/read_tender',{name:f.name},f))();});
   $('tGo').onclick=run(()=>api('POST','/api/ai/read_tender',{paste:1},{text:$('tText').value}));
 }
+async function commitDialog(){
+  if(!confirm('整份 Word 稿的文字会发给 AI 服务，找出答应客户的事，大标书要几分钟，并按用量计费。继续吗？'))return;
+  const d=dialog('<h2>让 AI 从标书里找承诺</h2><div id="cOut"><p class="muted">AI 正在读标书，请不要关闭页面 …</p></div><form method="dialog"><p><button class="ghost">关闭</button></p></form>');
+  d.classList.add('wide');
+  let r;try{r=await api('POST','/api/project/ai_commitments',{id:project.id});}catch(e){d.close();throw e;}
+  $('cOut').innerHTML=r.items.length?`<p class="muted">由 ${h(r.provider+' '+r.model)} 找出 ${r.items.length} 条，用时 ${r.seconds} 秒。AI 找的是候选：每条都带着标书里的原话，程序已核对这句话确实在标书里${r.dropped?'（另有 '+r.dropped+' 条对不上原文，已丢弃）':''}。可能有漏的，请对照标书补充。</p>
+    <div style="max-height:44vh;overflow:auto"><table><tr><th style="width:36px"></th><th>答应客户的事</th><th>标书原话</th><th style="width:110px">期限</th></tr>
+    ${r.items.map((x,n)=>`<tr><td><input type="checkbox" data-c="${n}" checked></td><td>${h(x.text)}</td><td class="muted">${h(x.source)}</td><td>${h(x.due)}</td></tr>`).join('')}</table></div>
+    <p style="margin-top:10px"><label>履约责任人<input id="cOwner" size="8"></label> <button id="cAdd" type="button" style="margin-top:20px">把勾选的加入承诺清单</button> <span class="muted">责任人之后可以移除重登来调整</span></p>`
+    :'<p class="muted">AI 没有找出能在标书原文里核对上的承诺。请人工登记。</p>';
+  if($('cAdd'))$('cAdd').onclick=guard(async()=>{const owner=$('cOwner').value.trim();if(!owner)return notice('请填履约责任人',true);
+    const chosen=r.items.filter((x,n)=>$('cOut').querySelector(`[data-c="${n}"]`).checked);let ok=0;const skipped=[];
+    for(const x of chosen){try{project=await api('POST','/api/project/act',{id:project.id,seq:project.seq,action:'add_commitment',text:x.text,source:x.source,owner,due:x.due});ok++;}catch(e){if(e.code!==422)throw e;skipped.push(e.message);}}
+    d.close();showProject();notice(`已加入 ${ok} 条承诺`+(skipped.length?'；跳过：'+skipped.join('；'):''),skipped.length>0);});
+}
 async function drawCustomers(){
   const c=await api('GET','/api/customers'),box=$('custBox');if(!box)return;
   box.innerHTML=`<h2>客户名单</h2>
@@ -529,7 +544,8 @@ async function showProjects(){
   $('main').innerHTML=`${await expiryBox()}<section><h1>投标项目</h1>
    ${list.length?`<table><tr><th>项目及标段</th><th style="width:110px">递交截止</th><th style="width:70px">稿次</th><th>下一步</th><th></th></tr>
    ${list.map(p=>`<tr><td>${h(p.title)}</td><td>${p.deadline}${!p.done&&p.deadline<state.today?' <span class="tag bad">已过期</span>':''}</td><td>第 ${p.revision} 稿</td>
-     <td>${p.done?'<span class="tag ok">递交完成</span>':h(p.next)+(p.left>1?` <span class="muted">等 ${p.left} 项</span>`:'')}</td>
+     <td>${p.closed?`<span class="tag ok">已结案</span> <span class="muted">${h(p.result)}</span>`:p.done?`<span class="tag ${p.result?'':'warn'}">${p.result?h(p.result):'已递交'}</span> ${h(p.after)}${p.after_left>1?` <span class="muted">等 ${p.after_left} 项</span>`:''}`
+       :h(p.next)+(p.left>1?` <span class="muted">等 ${p.left} 项</span>`:'')+(p.waiting?` <span class="muted">· 等 ${h(p.waiting)} 交资料</span>`:'')}</td>
      <td class="act"><button data-id="${p.id}">打开</button></td></tr>`).join('')}</table>`:'<p class="muted">还没有项目。</p>'}</section>
    <section><h2>新建项目</h2><form id="new"><label>项目及标段名称<input name="title" required size="36" placeholder="某某银行行服采购 · 一标段"></label>
    <label>招标方（客户）名称<input name="customer" required size="30" placeholder="全称、简称用顿号隔开：某某银行股份有限公司、某某银行"></label>
@@ -577,12 +593,12 @@ function readDialog(){
 async function upload(action,accept,args){const [f]=await pickFile(accept);if(f)await act(action,args||{},f);}
 function showProject(){
   const p=project,pb=p.print_blockers,sb=p.submission_blockers,tagOf={已收件:'ok',等回件:'warn',待申请:'',凭据将过期:'bad'};
-  const step=(n,done)=>`<span class="${done?'done':''}">${n}</span>`;
+  const step=(n,done)=>`<span class="${done?'done':''}">${n}</span>`,cs=p.commitments||[],fus=p.followups||[];
   const viOk=p.vi&&(!p.vi.total||p.vi.waived),ct=p.vi&&p.vi.content,ctOk=ct&&(!ct.total||p.vi.content_ok);
   $('main').innerHTML=`
   <section><p><button class="link" id="back">← 全部项目</button></p><h1>${h(p.title)}</h1>
    <p class="muted">招标方：${p.customer?h(p.customer):'<b>未填写</b>'} <button class="link" id="setCustomer">${p.customer?'修改':'填写'}</button> · 递交截止 ${p.deadline} · 第 ${p.revision} 稿 · 每 15 秒自动同步其他人的修改</p>
-   <div class="steps">${step('① 清单与收件',p.items.length&&p.item_status.every(s=>s==='已收件'))}${step('② 格式与内容检查',viOk&&ctOk)}${step('③ 合卷与复核',!pb.length)}${step('④ 签章放行',!!p.released)}${step('⑤ 回执齐备',!sb.length)}</div></section>
+   <div class="steps">${step('① 清单与收件',p.items.length&&p.item_status.every(s=>s==='已收件'))}${step('② 格式与内容检查',viOk&&ctOk)}${step('③ 合卷与复核',!pb.length)}${step('④ 签章放行',!!p.released)}${step('⑤ 回执齐备',!sb.length)}${step('⑥ 开标与收尾',p.closed)}</div></section>
   <section><h2>① 章节与必交件</h2>
    ${p.items.length?`<table><tr><th>章节或交付物</th><th>出处</th><th style="width:80px">负责人</th><th style="width:104px">内部截止</th><th style="width:56px">介质</th><th>状态与凭据</th><th></th></tr>
    ${p.items.map((it,i)=>`<tr><td>${h(it.title)}</td><td>${h(it.source)}</td><td>${h(it.owner)}</td><td>${h(it.due)}</td><td>${it.channel}</td>
@@ -613,6 +629,29 @@ function showProject(){
    <label class="row" style="margin:0 0 0 14px">回执介质<select id="ch">${p.channels.map(c=>`<option>${c}</option>`).join('')}</select></label><button id="receipt" ${!p.released?'disabled':''}>登记递交回执</button>
    ${p.receipts.length?`<p>${p.receipts.map(r=>`<span class="tag ok">${r.channel}</span> ${fileLink(r.file)}`).join('　')}</p>`:''}
    ${sb.length?`<ul class="reasons">${sb.filter(r=>!pb.includes(r)).map(r=>`<li>${h(r)}</li>`).join('')}</ul>`:'<p class="okline">所需回执已齐，递交完成。</p>'}</section>
+  <section><h2>⑤ 递交之后：承诺、开标结果与收尾</h2>
+   <h3>承诺清单</h3>
+   ${cs.length?`<table><tr><th>答应客户的事</th><th>标书出处</th><th style="width:104px">履约责任人</th><th style="width:110px">期限</th><th></th></tr>
+   ${cs.map((c,i)=>`<tr><td>${h(c.text)}</td><td class="muted">${h(c.source)}</td><td>${h(c.owner)}</td><td>${h(c.due)}</td><td class="act"><button class="ghost" data-cdel="${i}">移除</button></td></tr>`).join('')}</table>`:'<p class="muted">还没有登记承诺。</p>'}
+   <form id="cmt" style="margin-top:12px"><label>答应客户的事<input name="text" required size="30" placeholder="合同签订后 45 天内交货"></label><label>标书出处<input name="source" size="18" placeholder="第三章 供货方案"></label>
+   <label>履约责任人<input name="owner" required size="8"></label><label>期限<input name="due" size="10" placeholder="45 天"></label><button>登记承诺</button>
+   <button type="button" class="ghost" id="aiCmt" ${p.vi&&state.ai.length?'':'disabled'}>让 AI 从标书里找承诺</button></form>
+   <p class="muted">标书里答应客户的交期、质保、响应时间、驻场服务等，写标书时就可以随手登记，不影响当前稿的复核。中标后按这张清单交接给履约的人。</p>
+   <h3>开标结果</h3>
+   <p>${p.result?`<span class="tag ${p.result.kind==='中标'?'ok':'warn'}">${p.result.kind}</span> ${h(p.result.note)} <span class="muted">${h(p.result.who)} ${h(p.result.time.slice(0,16))} 登记</span>`:sb.length?'<span class="muted">各介质回执齐备之后才能登记开标结果。</span>':'<span class="tag warn">等开标结果</span>'}</p>
+   <p><label class="row" style="margin:0">结果<select id="resKind">${p.results.map(k=>`<option ${p.result&&p.result.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
+   <label class="row" style="margin:0 0 0 14px">说明<input id="resNote" size="30" placeholder="如：综合得分第一；或：价格分落后" value="${p.result?h(p.result.note):''}"></label>
+   <button id="setRes" ${sb.length?'disabled':''}>${p.result?'更正开标结果':'登记开标结果'}</button></p>
+   ${p.result?`<h3>收尾事项</h3>
+   <table><tr><th>事项</th><th style="width:90px">负责人</th><th style="width:104px">期限</th><th>办理结果</th><th></th></tr>
+   ${fus.map((f,i)=>`<tr><td>${h(f.title)}</td><td>${h(f.owner)||'<span class="muted">未指定</span>'}</td><td>${h(f.due)}</td>
+     <td>${f.done?`<span class="tag ok">已办结</span> ${h(f.done.note)} <span class="muted">${h(f.done.who)} ${h(f.done.time.slice(5,16))}</span>`:'<span class="tag warn">未办</span>'}</td>
+     <td class="act">${f.done?'':`<button data-fset="${i}" class="ghost">指定负责人</button><button data-fdone="${i}" ${f.owner?'':'disabled'}>办结</button><button data-fdel="${i}" class="ghost">移除</button>`}</td></tr>`).join('')}</table>
+   <form id="fu" style="margin-top:12px"><label>收尾事项<input name="title" required size="24" placeholder="退还多余样衣"></label><label>负责人<input name="owner" required size="8"></label><label>期限<input type="date" name="due"></label><button>添加收尾事项</button></form>
+   <p class="muted">登记结果时程序按项目情况列出了常见的收尾事项（保证金、样衣、合同、复盘），可以增删。办结要写明结果，例如“保证金 5 万元已于 12 月 20 日退回”。</p>`:''}
+   ${p.closed?'<p class="okline">收尾事项全部办结，本项目已结案。</p>':sb.length?'':`<ul class="reasons">${p.after_blockers.map(r=>`<li>${h(r)}</li>`).join('')}</ul>`}
+   <p><a href="/api/project/handover?id=${p.id}" download="交接清单_${h(p.title.replace(/[<>:"\/\\|?*\s]+/g,'_').slice(0,40))}.docx">导出交接清单（Word）</a> <span class="muted">项目概况、承诺清单、交付物与凭据、递交回执、收尾事项、制作过程中的决定，按新版 VI 排好。随时可以导出。</span></p>
+   ${p.result?'<p class="muted">已登记开标结果，标书内容不能再改。</p>':''}</section>
   <section><h2>项目记录</h2><table>${p.history.slice().reverse().map(x=>`<tr><td style="width:150px">${h(x.time)}</td><td style="width:90px">${h(x.who)}</td><td style="width:70px">第 ${x.revision} 稿</td><td>${h(x.action)}</td></tr>`).join('')}</table></section>`;
   $('back').onclick=()=>{project=null;render();};
   $('add').onsubmit=guard(async e=>{e.preventDefault();await act('add_item',Object.fromEntries(new FormData(e.target)));});
@@ -625,7 +664,16 @@ function showProject(){
     else if(d.readdrop!==undefined){const r=p.read_table[d.readdrop],why=(prompt('“'+r.title+'”为什么不用列入必交件？（会记入项目记录）')||'').trim();if(why)await act('drop_read',{title:r.title,reason:why});}
     else if(d.undrop!==undefined)await act('undrop_read',{title:p.read_table[d.undrop].dropped.title});
     else if(d.del&&confirm('移除此项并让本稿重新核验？'))await act('remove_item',{index:d.del});
+    else if(d.cdel!==undefined&&confirm('移除这条承诺？'))await act('remove_commitment',{index:d.cdel});
+    else if(d.fset!==undefined){const f=fus[d.fset],owner=(prompt('“'+f.title+'”由谁负责？',f.owner||'')||'').trim();if(!owner)return;
+      const due=(prompt('哪天前办完？（如 2027-01-15；没有期限直接点确定）',f.due||'')||'').trim();await act('set_followup',{index:d.fset,owner,due});}
+    else if(d.fdone!==undefined){const note=(prompt('“'+fus[d.fdone].title+'”的办理结果（会记入项目记录）。\n例：保证金 5 万元已于 12 月 20 日退回。')||'').trim();if(note)await act('done_followup',{index:d.fdone,note});}
+    else if(d.fdel!==undefined&&confirm('移除这项收尾事项？'))await act('remove_followup',{index:d.fdel});
   });
+  $('cmt').onsubmit=guard(async e=>{e.preventDefault();await act('add_commitment',Object.fromEntries(new FormData(e.target)));});
+  if($('fu'))$('fu').onsubmit=guard(async e=>{e.preventDefault();await act('add_followup',Object.fromEntries(new FormData(e.target)));});
+  $('setRes').onclick=guard(async()=>{const kind=$('resKind').value;if(confirm('登记开标结果为“'+kind+'”？登记后标书内容不能再改。'))await act('set_result',{kind,note:$('resNote').value.trim()});});
+  $('aiCmt').onclick=guard(commitDialog);
   $('viUnify').onclick=()=>{viProject=true;tab='vi';render();};
   $('asm').onclick=guard(assembleDialog);$('tender').onclick=tenderDialog;if($('readMine'))$('readMine').onclick=readDialog;
   if($('paraFind'))$('paraFind').onclick=()=>findParaDialog('');

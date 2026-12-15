@@ -94,6 +94,39 @@ assert submission_blockers(p) == ['缺少样衣回执']
 apply(p, '经办甲', 'receipt', {'channel': '样衣'}, f('收样单.jpg'))
 assert submission_blockers(p) == []
 
+# 递交之后：承诺清单随时可登记；回执齐了才能登记开标结果；结果登记后标书冻结，收尾事项逐项办结才算结案
+import copy
+from rules import after_blockers, view
+early = new_project('还没递交', '2026-12-31', '经办甲', '甲银行')
+assert '递交完成' in refused(early, '经办甲', 'set_result', {'kind': '中标'}) and '请先登记开标结果' in refused(early, '经办甲', 'add_followup', {'title': 'x', 'owner': 'y'})
+apply(early, '经办甲', 'add_commitment', {'text': '合同签订后 45 天内交货', 'source': '第三章 交货方案', 'owner': '生产辛', 'due': '合同签订后 45 天'})
+assert '已有这一条' in refused(early, '经办甲', 'add_commitment', {'text': '合同签订后45天内交货。', 'owner': '生产辛'}) and early['revision'] == 1
+assert '履约责任人' in refused(early, '经办甲', 'add_commitment', {'text': '质保两年'})
+apply(early, '经办甲', 'remove_commitment', {'index': 0})
+assert early['commitments'] == [] and '已变化' in refused(early, '经办甲', 'remove_commitment', {'index': 0})
+for kind, want in (('未中标', ['投标保证金退还', '样衣取回', '复盘：记下本次未中标或流标的原因']),
+                   ('中标', ['领取中标通知书', '签订合同', '把承诺清单交接给履约负责人', '投标保证金：转为履约保证金或办理退还', '样衣：按招标方要求封存留样或取回'])):
+    r = copy.deepcopy(p)
+    assert after_blockers(r) == ['等开标结果（出结果后请登记）'] and not view(r)['closed']
+    assert '只能是' in refused(r, '经办甲', 'set_result', {'kind': '赢了'})
+    apply(r, '经办甲', 'set_result', {'kind': kind, 'note': '第二名'})
+    assert [x['title'] for x in r['followups']] == want and len(after_blockers(r)) == len(want), r['followups']
+    assert '标书不能再改' in refused(r, '经办甲', 'add_item', {'title': '新增项', 'source': 'x', 'owner': 'x', 'due': 'x', 'channel': '电子'})
+    assert '标书不能再改' in refused(r, '经办甲', 'set_evidence', {'index': 0}, f('再版.pdf')) and r['receipts'] and r['items'][0]['evidence']['name'] == '报告新.pdf'
+    assert '请先指定负责人' in refused(r, '经办甲', 'done_followup', {'index': 0, 'note': '已办'})
+    apply(r, '经办甲', 'add_followup', {'title': '归还招标文件原件', 'owner': '经办甲', 'due': '2027-01-10'})
+    assert '已有这一项' in refused(r, '经办甲', 'add_followup', {'title': '归还招标文件原件', 'owner': '经办甲'})
+    apply(r, '经办甲', 'remove_followup', {'index': len(want)})
+    for i in range(len(want)):
+        apply(r, '经办甲', 'set_followup', {'index': i, 'owner': '财务庚', 'due': '2027-01-15'})
+        assert '办理结果' in refused(r, '财务庚', 'done_followup', {'index': i, 'note': ''})
+        apply(r, '财务庚', 'done_followup', {'index': i, 'note': '已办结'})
+        assert '已经办结' in refused(r, '财务庚', 'done_followup', {'index': i, 'note': '再办'}) and '不能移除' in refused(r, '经办甲', 'remove_followup', {'index': i})
+    assert after_blockers(r) == [] and view(r)['closed'] and r['followups'][0]['done']['who'] == '财务庚'
+    apply(r, '经办甲', 'set_result', {'kind': '废标或流标'})         # 结果登记错了可以改；已有的收尾事项不重置
+    assert r['result']['kind'] == '废标或流标' and len(r['followups']) == len(want)
+    apply(r, '经办甲', 'add_commitment', {'text': '质保期两年', 'owner': '售后壬'})       # 承诺清单在结果登记后仍可补
+
 # 改稿后旧核验全部失效，历史保留
 n = len(p['history'])
 apply(p, '经办甲', 'set_evidence', {'index': 0, 'expires': '2027-06-30'}, f('报告再版.pdf'))
@@ -128,4 +161,4 @@ apply(q, '经办甲', 'set_customer', {'customer': '丙银行'})
 assert q['vi'] is None and q['draft'] is None                  # 招标方变了，客户名要重查
 apply(q, '经办甲', 'set_vi', {'total': 0, 'content': CLEAN}, f('合卷2.docx'))
 assert '没有需要核对' in refused(q, '经办甲', 'confirm_content', {'reason': 'x'})
-print('读标双人核对、收件、有效期、VI 格式、双人独立复核、多介质回执和改稿失效场景通过')
+print('读标双人核对、收件、有效期、VI 格式、双人独立复核、多介质回执、递交后收尾和改稿失效场景通过')

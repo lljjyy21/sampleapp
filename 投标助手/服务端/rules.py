@@ -7,6 +7,7 @@
 import datetime, re
 
 CHANNELS = ('电子', '纸件', '样衣')
+RESULTS = ('中标', '未中标', '废标或流标')
 
 
 class RuleError(Exception):
@@ -31,6 +32,8 @@ def record(p, who, action):
 
 def revise(p, who, reason, keep_vi=False):
     """内容或稿件变了：稿次加一，本稿的核验从头再来。"""
+    if p.get('result'):
+        raise RuleError('这个项目已经登记了开标结果（%s），标书不能再改' % p['result']['kind'])
     p['revision'] += 1
     if not keep_vi:
         p['vi'] = None
@@ -129,6 +132,29 @@ def submission_blockers(p):
     return r
 
 
+def seed_followups(p, kind):
+    """登记开标结果时自动列出的收尾事项（之后可以增删）。"""
+    deposit = any('保证金' in i['title'] for i in p['items'])
+    sample = any(i['channel'] == '样衣' for i in p['items'])
+    if kind == '中标':
+        out = ['领取中标通知书', '签订合同', '把承诺清单交接给履约负责人']
+        out += ['投标保证金：转为履约保证金或办理退还'] if deposit else []
+        out += ['样衣：按招标方要求封存留样或取回'] if sample else []
+    else:
+        out = (['投标保证金退还'] if deposit else []) + (['样衣取回'] if sample else []) + ['复盘：记下本次未中标或流标的原因']
+    return [{'title': t, 'owner': '', 'due': '', 'done': None} for t in out]
+
+
+def after_blockers(p):
+    """递交之后还差什么才算结案。"""
+    left = submission_blockers(p)
+    if left:
+        return left
+    if not p.get('result'):
+        return ['等开标结果（出结果后请登记）']
+    return ['收尾：%s%s' % (f['title'], '（%s）' % f['owner'] if f['owner'] else '') for f in p.get('followups', []) if not f['done']]
+
+
 def need(value, label):
     value = (value or '').strip()
     if not value:
@@ -150,6 +176,65 @@ def apply(p, who, action, a, file=None):
             raise RuleError('清单里已有“%s”' % item['title'])
         revise(p, who, '添加必交件 ' + item['title'])
         p['items'].append(item)
+        return
+    if action in ('add_commitment', 'remove_commitment'):       # 承诺清单：标书里答应了什么、谁负责兑现。随时可登记，不影响稿次
+        cs = p.setdefault('commitments', [])
+        if action == 'add_commitment':
+            c = {'text': need(a.get('text'), '承诺内容')[:200], 'source': (a.get('source') or '').strip()[:200],
+                 'owner': need(a.get('owner'), '履约责任人')[:20], 'due': (a.get('due') or '').strip()[:40]}
+            if any(same_item(c['text'], x['text']) and len(read_key(c['text'])) == len(read_key(x['text'])) for x in cs):
+                raise RuleError('承诺清单里已有这一条')
+            cs.append(c)
+            record(p, who, '登记承诺：%s（责任人 %s）' % (c['text'][:40], c['owner']))
+        else:
+            try:
+                c = cs.pop(int(a.get('index')))
+            except (TypeError, ValueError, IndexError):
+                raise RuleError('承诺清单已变化，请刷新后重试')
+            record(p, who, '移除承诺：' + c['text'][:40])
+        return
+    if action == 'set_result':
+        if submission_blockers(p):
+            raise RuleError('递交完成（各介质回执齐备）之后才能登记开标结果')
+        kind = a.get('kind')
+        if kind not in RESULTS:
+            raise RuleError('开标结果只能是：' + '、'.join(RESULTS))
+        first = not p.get('result')
+        p['result'] = {'kind': kind, 'who': who, 'time': now(), 'note': (a.get('note') or '').strip()[:200]}
+        if first or not p.get('followups'):
+            p['followups'] = seed_followups(p, kind)
+        record(p, who, '登记开标结果：%s%s' % (kind, '，' + p['result']['note'] if p['result']['note'] else ''))
+        return
+    if action in ('add_followup', 'set_followup', 'done_followup', 'remove_followup'):
+        if not p.get('result'):
+            raise RuleError('请先登记开标结果')
+        fs = p.setdefault('followups', [])
+        if action == 'add_followup':
+            f = {'title': need(a.get('title'), '收尾事项')[:60], 'owner': need(a.get('owner'), '负责人')[:20], 'due': (a.get('due') or '').strip()[:10], 'done': None}
+            if any(x['title'] == f['title'] for x in fs):
+                raise RuleError('已有这一项')
+            fs.append(f)
+            record(p, who, '添加收尾事项：%s（%s）' % (f['title'], f['owner']))
+            return
+        try:
+            f = fs[int(a.get('index'))]
+        except (TypeError, ValueError, IndexError):
+            raise RuleError('收尾事项已变化，请刷新后重试')
+        if action == 'set_followup':
+            f.update(owner=need(a.get('owner'), '负责人')[:20], due=(a.get('due') or '').strip()[:10])
+            record(p, who, '收尾事项“%s”交给 %s%s' % (f['title'], f['owner'], '，%s 前完成' % f['due'] if f['due'] else ''))
+        elif action == 'done_followup':
+            if f['done']:
+                raise RuleError('这一项已经办结')
+            if not f['owner']:
+                raise RuleError('请先指定负责人')
+            f['done'] = {'who': who, 'time': now(), 'note': need(a.get('note'), '办理结果（如：保证金 5 万元已于 12 月 20 日退回）')[:200]}
+            record(p, who, '收尾事项办结：%s——%s' % (f['title'], f['done']['note']))
+        else:
+            if f['done']:
+                raise RuleError('已办结的事项不能移除')
+            fs.remove(f)
+            record(p, who, '移除收尾事项：' + f['title'])
         return
     if action in ('submit_read', 'drop_read', 'undrop_read'):
         if 'reads' not in p:
@@ -263,6 +348,8 @@ def apply(p, who, action, a, file=None):
         record(p, who, '复核通过 ' + p['draft']['name'])
         return
     if action == 'seal':
+        if p.get('result'):
+            raise RuleError('这个项目已经登记了开标结果（%s），不能再重新签章' % p['result']['kind'])
         if print_blockers(p):
             raise RuleError('当前稿尚未具备签署条件')
         if not file:
@@ -298,4 +385,7 @@ def view(p):
     out['print_blockers'] = print_blockers(p)
     out['submission_blockers'] = submission_blockers(p)
     out['channels'] = sorted({i['channel'] for i in p['items']}, key=CHANNELS.index)
+    out['after_blockers'] = after_blockers(p)
+    out['closed'] = not out['after_blockers']
+    out['results'] = list(RESULTS)
     return out

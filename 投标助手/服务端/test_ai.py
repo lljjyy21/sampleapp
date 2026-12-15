@@ -59,5 +59,10 @@ tender = '第三章 投标人须知\n投标人须提供营业执照复印件。�
 t = ai.read_tender(cfg, tender)
 assert [(x['title'], x['channel']) for x in t['items']] == [('营业执照复印件', '电子'), ('法定代表人授权书', '电子'), ('西服样衣两套', '样衣')], t
 assert all(x['source'] in tender for x in t['items'])
+# 找承诺：原话必须在标书里，编出来的丢掉
+bid = '一、供货\n我方承诺合同签订后 45 天内交货。\n二、售后\n质保期两年，保证 24 小时内响应。\n三、公司简介\n公司成立于 1984 年。'
+k = ai.find_commitments(cfg, bid)
+assert len(k['items']) == 2 and k['dropped'] == 1 and all(x['source'] in bid for x in k['items']) and not any('十年备件' in x['text'] for x in k['items']), k
+assert ai.find_commitments(cfg, '公司成立于 1984 年。')['items'] == []
 assert ai.parse_json_list('没有 JSON') == [] and ai.parse_json_list('[1, {"a": 1}]') == [{'a': 1}] and ai.parse_json_list('[坏的') == []
-print('未配置、润色、数字保护、出错提示、备用服务、一致性检查去伪、读标去伪场景通过（%d 次请求全部发往本机假服务）' % len(mock_ai.Handler.calls))
+print('未配置、润色、数字保护、出错提示、备用服务、一致性检查去伪、读标去伪、找承诺去伪场景通过（%d 次请求全部发往本机假服务）' % len(mock_ai.Handler.calls))

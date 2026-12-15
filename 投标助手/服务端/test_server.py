@@ -166,5 +166,23 @@ p = act(p, action='seal', name='签毕.pdf', body=b'%PDF-1.4 sealed')[1]
 p = act(p, who='授权己', action='release')[1]
 p = act(p, action='receipt', channel='电子', name='平台受理回执.png', body=b'png')[1]
 assert p['submission_blockers'] == [] and next(x for x in call('GET', '/api/projects')[1] if x['id'] == pid)['done']
+# 递交之后：等开标结果 → 登记结果 → 收尾事项办结 → 结案；交接清单随时可导出
+row = lambda: next(x for x in call('GET', '/api/projects')[1] if x['id'] == pid)
+assert row()['after'] == '等开标结果（出结果后请登记）' and not row()['closed'] and p['after_blockers'] == ['等开标结果（出结果后请登记）']
+p = act(p, action='add_commitment', text='合同签订后 45 天内交货', source='第三章', owner='生产辛', due='45 天')[1]
+assert act(p, action='set_result', kind='赢了')[0] == 422
+p = act(p, action='set_result', kind='未中标', note='排名第二')[1]
+assert p['result']['kind'] == '未中标' and [f['title'] for f in p['followups']] == ['复盘：记下本次未中标或流标的原因'] and row()['result'] == '未中标' and row()['after_left'] == 1
+assert act(p, action='add_item', title='补一项', source='x', owner='x', due='2026-12-20', channel='电子')[0] == 422      # 结果登记后标书冻结
+p = act(p, action='set_followup', index=0, owner='经办甲', due='2027-01-10')[1]
+p = act(p, action='done_followup', index=0, note='价格分落后 3 分，已记入复盘表')[1]
+assert p['closed'] and row()['closed']
+st, raw = call('GET', '/api/project/handover', {'id': pid})
+assert st == 200 and raw[:2] == b'PK'
+ho = os.path.join(d, '交接清单.docx'); open(ho, 'wb').write(raw)
+import vi as vi_mod, modules as mod
+text = mod.full_text(ho)
+assert vi_mod.check(ho)['total'] == 0 and all(x in text for x in ('交接清单', '未中标，排名第二', '合同签订后 45 天内交货', '生产辛', '质量体系证书', '价格分落后 3 分')), text
+assert call('GET', '/api/project/handover', {'id': '000000000000'})[0] == 404
 assert not os.listdir(os.path.join(dirs['项目库'], '_临时'))                        # 临时文件都清掉了
-print('安装、三库、权限、路径安全、项目全流程、VI 登记和并发冲突场景通过')
+print('安装、三库、权限、路径安全、台账导入、读标核对、项目全流程、递交后收尾与交接清单、VI 登记和并发冲突场景通过')

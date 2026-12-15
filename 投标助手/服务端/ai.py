@@ -81,6 +81,26 @@ def chat(cfg, system, user, max_tokens=4000, timeout=180):
     raise AIError('AI 服务都没有成功：' + '；'.join(errors))
 
 
+def find_commitments(cfg, text):
+    """从我方标书里找出向招标方作出的承诺。只留下原话能在标书里找到的。"""
+    system = ('你是履约专员。下面是我方的投标文件。找出其中向招标方作出的、中标后必须兑现的承诺：交货期、质保期、售后响应和到场时间、'
+              '驻场或专人服务、备品备件、培训、免费修改或更换、违约责任等。不要列资质、业绩介绍和报价金额。\n'
+              '输出一个 JSON 数组，每项形如 {"承诺": "一句话概括承诺的内容", "原话": "从标书逐字摘录的原文，10 到 60 个字", "期限": "承诺里的期限或时点，没有就留空"}。'
+              '摘录必须一字不差。同一件事只列一次。只输出 JSON。')
+    r = chat(cfg, system, text[:600000], 8000, 600)
+    flat, out, seen, dropped = squash(text), [], set(), 0
+    for x in parse_json_list(r['text']):
+        what, quote = str(x.get('承诺', '')).strip()[:200], str(x.get('原话', '')).strip()
+        if not what or squash(what) in seen:
+            continue
+        if len(squash(quote)) < 6 or squash(quote) not in flat:
+            dropped += 1
+            continue
+        seen.add(squash(what))
+        out.append({'text': what, 'source': quote[:120], 'due': str(x.get('期限', '') or '').strip()[:40]})
+    return {'items': out[:80], 'dropped': dropped, 'provider': r['provider'], 'model': r['model'], 'seconds': r['seconds'], 'chars': len(text)}
+
+
 def test(cfg):
     """逐个服务发一句最短的话，看通不通。"""
     out = []

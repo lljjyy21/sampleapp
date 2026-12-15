@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth, search, content, modules, ai, pdftext, ledger
+import rules, vi, auth, search, content, modules, ai, pdftext, ledger, handover
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -274,10 +274,13 @@ def list_projects():
         if re.match(r'^[0-9a-f]{12}\.json$', n):
             with open(os.path.join(root, n), encoding='utf-8') as f:
                 p = json.load(f)
-            left = rules.submission_blockers(p)
+            left, after = rules.submission_blockers(p), rules.after_blockers(p)
+            owner = next((i['owner'] for i in p['items'] if rules.item_status(i, p['deadline']) != '已收件'), '')
             out.append({'id': n[:-5], 'title': p['title'], 'deadline': p['deadline'], 'revision': p['revision'],
-                        'done': not left, 'left': len(left), 'next': left[0] if left else '递交完成'})
-    return sorted(out, key=lambda x: (x['done'], x['deadline']))
+                        'done': not left, 'left': len(left), 'next': left[0] if left else '递交完成', 'waiting': owner if left else '',
+                        'result': (p.get('result') or {}).get('kind', ''), 'closed': not after, 'after': after[0] if after and not left else '',
+                        'after_left': len(after) if not left else 0})
+    return sorted(out, key=lambda x: (x['closed'], x['done'], x['deadline']))
 
 
 def customers_path():
@@ -631,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.8', 'login': self.login_state(),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.9', 'login': self.login_state(),
                             'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
@@ -666,6 +669,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/module':
             ps = modules.module_paragraphs(module_file(q.get('set'), q.get('file')), q.get('q', ''))
             self.send_json({'paragraphs': ps[:400], 'more': max(0, len(ps) - 400)})
+        elif path == '/api/project/handover':
+            p = load_project(q.get('id'))
+            folder = os.path.join(lib_root('项目库'), '_临时', uuid.uuid4().hex[:12])      # 单独的临时文件夹：下载的文件名干净，几个人同时导也不冲突
+            os.makedirs(folder)
+            try:
+                out = os.path.join(folder, '交接清单_%s.docx' % re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', '_', p['title'])[:40])
+                handover.build(p, out, (CONFIG or {}).get('company') or '')
+                self.send_path(out, True)
+            finally:
+                shutil.rmtree(folder, ignore_errors=True)
         elif path == '/api/project/paras':
             if len((q.get('q') or '').strip()) < 2:
                 raise Refuse('请输入至少两个字来找段落')
@@ -819,6 +832,9 @@ class Handler(BaseHTTPRequestHandler):
             self.assemble(q, who)
         elif path == '/api/project/rewrite':
             self.rewrite_word(q, who)
+        elif path == '/api/project/ai_commitments':
+            text = modules.full_text(word_of(load_project(q.get('id'))))
+            self.send_json(run_ai(ai.find_commitments, text))
         elif path == '/api/project/ai_check':
             pid = q.get('id')
             p = load_project(pid)

@@ -177,9 +177,16 @@ assert p['vi']['content']['total'] == 1 and p['vi']['content']['ai'][0]['kind'] 
 assert 'local qwen' in p['history'][-1]['action']
 r = call('POST', '/api/project/act', {'id': pid, 'seq': p['seq'], 'action': 'confirm_content', 'reason': '已与生产确认，统一为 45 天，下一稿改'})[1]
 assert not any('疑点' in x for x in r['print_blockers'])
+# AI 从标书里找承诺：只给候选、不保存；原话对不上的丢掉；采用要人点
+r = call('POST', '/api/project/ai_commitments', {'id': pid})[1]
+assert r['items'] and r['dropped'] == 1 and all(x['source'] and '十年备件' not in x['text'] for x in r['items']), r
+p = call('GET', '/api/project', {'id': pid})[1]
+assert not p.get('commitments')
+p = call('POST', '/api/project/act', {'id': pid, 'seq': p['seq'], 'action': 'add_commitment', 'text': r['items'][0]['text'], 'source': r['items'][0]['source'], 'owner': '生产辛', 'due': r['items'][0]['due']})[1]
+assert len(p['commitments']) == 1 and p['revision'] == call('GET', '/api/project', {'id': pid})[1]['revision'] and p['vi']       # 登记承诺不让本稿重来
 empty = call('POST', '/api/project/new', body={'title': '空项目', 'deadline': '2026-12-31', 'customer': '甲'})[1]['id']
 assert '还没有 Word 稿' in call('POST', '/api/project/ai_check', {'id': empty})[1]['error']
 
 # 所有 AI 请求都发到了本机假服务
 assert mock_ai.Handler.calls and all(c['path'] == '/v1/chat/completions' for c in mock_ai.Handler.calls)
-print('拆模块、搜索、AI 设置与密钥保护、备用服务、润色采用留底、读标、换序拼装、客户名替换、改段落重检、AI 通读场景通过')
+print('拆模块、搜索、AI 设置与密钥保护、备用服务、润色采用留底、读标、换序拼装、客户名替换、改段落重检、AI 通读、AI 找承诺场景通过')
