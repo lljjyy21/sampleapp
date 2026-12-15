@@ -406,8 +406,8 @@ function contentHtml(c,ok){
   if(!c)return '<p><span class="tag bad">未检查</span> <span class="muted">这份稿是旧版本登记的，请重新上传 Word 稿。</span></p>';
   const st=c.stats,all=c.price.concat(c.names);
   return `<p>${c.total?(ok?`<span class="tag warn">${c.total} 处疑点，已核对</span> <span class="muted">${h(ok.by)}：${h(ok.note)}</span>`:`<span class="tag bad">${c.total} 处疑点待核对</span>`):'<span class="tag ok">没有发现疑点</span>'}
-    <span class="muted">查了 ${st.tables} 张报价表的 ${st.rows} 行算术和 ${st.totals} 个合计、${st.upper} 处金额大小写${st.upper_alone?'（另有 '+st.upper_alone+' 处大写金额旁边没有小写，无法比对）':''}；对照了 ${c.known} 个别的客户名称。</span></p>
-   ${!st.tables&&!st.upper?'<p class="muted">没有找到能自动核算的报价表（需要表头同时有“数量”“单价”和“金额/小计/合价”三列）。报价请人工核对。</p>':''}
+    <span class="muted">查了 ${st.tables} 张报价表的 ${st.rows} 行算术和 ${st.totals} 个合计${st.tax?'、'+st.tax+' 行含税与不含税单价':''}、${st.upper} 处金额大小写${st.upper_alone?'（另有 '+st.upper_alone+' 处大写金额旁边没有小写，无法比对）':''}；对照了 ${c.known} 个别的客户名称。</span></p>
+   ${!st.tables&&!st.upper?'<p class="muted">没有找到能自动核算的报价表（需要表头同时有“数量”“单价”和“金额/小计/合价”三列；含税、不含税两列单价也可以）。报价请人工核对。</p>':''}
    ${!c.known?'<p class="muted">客户名单是空的，也没有别的项目，所以查不出残留的客户名。请到“设置”页填写客户名单。</p>':''}
    ${all.length?`<table><tr><th style="width:170px">疑点</th><th style="width:220px">位置</th><th>内容</th></tr>${all.map(x=>`<tr><td>${h(x.kind)}</td><td>${h(x.where)}</td><td>${h(x.text)}</td></tr>`).join('')}</table>`:''}
    ${c.other_orgs.length?`<details><summary class="muted">文中出现的其他单位名称（${c.other_orgs.length} 个，供参考，不算疑点）</summary><p class="muted">${c.other_orgs.map(o=>h(o.name)+' ×'+o.count).join('　')}</p></details>`:''}`;

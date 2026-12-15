@@ -50,7 +50,7 @@ ok = '投标总价：人民币贰拾捌万叁仟零陆拾元整（¥283,060.00�
 # 全部正确：零疑点，而且确实查到了东西
 r = content.check(docx(p('报价明细表') + tbl(good) + p(ok) + p('我方投标报价为 283060 元。')), '甲银行', ['乙银行'], '宁波培罗成集团有限公司')
 assert r['total'] == 0, r
-assert r['stats'] == {'tables': 1, 'rows': 3, 'totals': 1, 'upper': 1, 'upper_alone': 0}, r['stats']
+assert r['stats'] == {'tables': 1, 'rows': 3, 'totals': 1, 'tax': 0, 'upper': 1, 'upper_alone': 0}, r['stats']
 
 # 行算错、合计算错
 bad = [list(x) for x in good]
@@ -70,7 +70,36 @@ assert kinds(content.check(docx(tbl(grp)))) == ['合计不等于各行之和']
 
 # 不是报价表、表头有歧义、空行：不查也不误报
 assert content.check(docx(tbl([['姓名', '职务', '年限'], ['张三', '经理', '10']])))['stats']['tables'] == 0
-assert content.check(docx(tbl([['品名', '数量', '含税单价', '不含税单价', '金额'], ['a', '2', '10', '9', '18']])))['stats']['tables'] == 0
+assert content.check(docx(tbl([['品名', '数量', '单价', '综合单价', '金额'], ['a', '2', '10', '9', '18']])))['stats']['tables'] == 0   # 两列都没说含不含税，分不清
+
+# 含税、不含税两列单价，各自对应金额列，合计各算各的，税率 13%
+T = ['品名', '数量', '不含税单价', '含税单价', '不含税金额', '含税金额']
+two = [T, ['西服', '100', '1000', '1130', '100000', '113000'], ['衬衫', '200', '150', '169.5', '30000', '33900'], ['合计', '', '', '', '130000', '146900']]
+r = content.check(docx(tbl(two)))
+assert r['total'] == 0 and r['stats']['rows'] == 4 and r['stats']['totals'] == 2 and r['stats']['tax'] == 2, r
+bad = [list(x) for x in two]; bad[1][5] = '113500'; bad[3][4] = '131000'
+r = content.check(docx(tbl(bad)))
+assert kinds(r) == ['数量×单价不等于金额', '合计不等于各行之和', '合计不等于各行之和'] and '含税单价 1130' in r['price'][0]['text'] and '不含税金额' in r['price'][1]['text'], r
+bad = [list(x) for x in two]; bad[2][3] = '168'            # 150 × 1.13 = 169.5
+r = content.check(docx(tbl(bad)))
+assert '含税与不含税单价对不上' in kinds(r) and '按本表多数行推算' in [x for x in r['price'] if x['kind'] == '含税与不含税单价对不上'][0]['text'], r
+three = [T, ['a', '1', '100', '113', '100', '113'], ['b', '1', '200', '226', '200', '226'], ['c', '1', '300', '327', '300', '327']]
+r = content.check(docx(tbl(three)))
+assert kinds(r) == ['含税与不含税单价对不上'] and '第 4 行' in r['price'][0]['where']
+
+# 税率写在表里：按表里的税率核对（各行税率可以不同）
+rt = [['品名', '数量', '不含税单价', '税率', '含税单价', '含税金额'], ['西服', '10', '1000', '13%', '1130', '11300'], ['量体服务', '1', '5000', '6%', '5300', '5300'], ['运输', '1', '1000', '9%', '1100', '1100']]
+r = content.check(docx(tbl(rt)))
+assert kinds(r) == ['含税与不含税单价对不上'] and '运输' in r['price'][0]['text'] and '推算' not in r['price'][0]['text'], r
+assert content.check(docx(tbl([['品名', '数量', '不含税单价', '含税单价（税率13%）', '含税金额'], ['a', '2', '100', '113', '226']])))['total'] == 0
+
+# 只有一列金额、没写含不含税：看多数行按哪个单价算，个别行按另一个算的指出来
+one = [['品名', '数量', '不含税单价', '含税单价', '金额'], ['a', '2', '100', '113', '226'], ['b', '3', '200', '226', '678'], ['c', '1', '300', '339', '300'], ['合计', '', '', '', '1204']]
+r = content.check(docx(tbl(one)))
+assert kinds(r) == ['数量×单价不等于金额'] and '这一行是按不含税单价算的，其他行按含税单价' in r['price'][0]['text'], r
+# 一列“单价”配“含税金额”“不含税金额”两列：只核能对上的那列的合计
+mix = [['品名', '数量', '单价', '金额', '备注'], ['a', '2', '10', '20', ''], ['合计', '', '', '20', '']]
+assert content.check(docx(tbl(mix)))['total'] == 0
 assert content.check(docx(tbl([HEAD, ['1', '男西服', '', '', '', '按实结算'], ['2', '女西服', '详见附件', '1180', '', '']])))['total'] == 0
 
 # 大小写不一致；只有大写没有小写时不报

@@ -132,17 +132,30 @@ def _blocks(inner):
 
 # ---------- 报价 ----------
 
+def tax_kind(head):
+    """表头说的是含税还是不含税；没说就是 ''。"""
+    if re.search(r'不含税|未税|除税|税前|裸价', head):
+        return '不含税'
+    return '含税' if re.search(r'含税|税后', head) else ''
+
+
 def find_columns(rows):
-    """在前几行里找表头：数量、单价、金额三列。找不到或有歧义就不查这张表。"""
+    """在前几行里找表头：一列数量，一到两列单价（含税、不含税），若干金额列，可能有税率列。找不到或有歧义就不查这张表。"""
     for r, row in enumerate(rows[:4]):
         heads = [re.sub(r'\s', '', c) for c in row]
+        col = lambda i: {'i': i, 'kind': tax_kind(heads[i]), 'scale': 10000 if '万元' in heads[i] else 1, 'head': heads[i]}
         qty = [i for i, h in enumerate(heads) if re.search(r'数量|件数|套数|人数', h) and len(h) <= 12]
-        price = [i for i, h in enumerate(heads) if '单价' in h and len(h) <= 16]
-        amount = [i for i, h in enumerate(heads) if re.search(r'小计|合价|金额|总价|合计', h) and '单价' not in h and len(h) <= 16]
-        if len(qty) == 1 and len(price) == 1 and amount:
-            after = [i for i in amount if i > price[0]] or amount
-            scale = lambda i: 10000 if '万元' in heads[i] else 1
-            return r, qty[0], price[0], after[0], scale(price[0]), scale(after[0])
+        price = [col(i) for i, h in enumerate(heads) if '单价' in h and len(h) <= 16]
+        amount = [col(i) for i, h in enumerate(heads) if re.search(r'小计|合价|金额|总价|合计', h) and not re.search(r'单价|税额|税金(?!额)|税率', h) and len(h) <= 16]
+        rate = [i for i, h in enumerate(heads) if '税率' in h and len(h) <= 10]
+        if len(qty) != 1 or not price or not amount:
+            continue
+        kinds = [c['kind'] for c in price]
+        if len(set(kinds)) != len(kinds) or len(set(c['kind'] for c in amount)) != len(amount):
+            return None   # 同一种单价或金额出现两列，分不清谁对谁
+        fixed = re.search(r'税率[:：为]?(\d+(?:\.\d+)?)[%％]', ''.join(heads))
+        return {'head': r, 'qty': qty[0], 'price': price, 'amount': amount, 'rate': rate[0] if rate else None,
+                'fixed_rate': float(fixed.group(1)) / 100 if fixed else None}
     return None
 
 
@@ -150,40 +163,86 @@ def check_table(rows, where, out, stats):
     cols = find_columns(rows)
     if not cols:
         return
-    head, qi, pi, ai, pscale, ascale = cols
+    found = []   # 先收集，最后按行号排好再交出去
+    row_of = lambda at: int(re.search(r'第 (\d+) 行$', at).group(1))
     stats['tables'] += 1
-    group = total = 0.0
-    seen = False
-    for r in range(head + 1, len(rows)):
+    qi, first = cols['qty'], min([cols['qty']] + [c['i'] for c in cols['price'] + cols['amount']])
+    width = max([qi] + [c['i'] for c in cols['price'] + cols['amount']])
+    by_kind = {c['kind']: c for c in cols['price']}
+    data = []   # (行号, 名称, 数量, {单价种类: 值}, {金额列号: 值})
+    sums = {c['i']: {'group': 0.0, 'total': 0.0, 'seen': False} for c in cols['amount']}
+    for r in range(cols['head'] + 1, len(rows)):
         row = rows[r]
-        if len(row) <= max(qi, pi, ai):
+        if len(row) <= width:
             continue
-        label = re.sub(r'\s', '', ''.join(row[:min(qi, pi, ai)]) or row[0])
-        amount = number(row[ai])
-        amount = None if amount is None else amount * ascale
+        label = re.sub(r'\s', '', ''.join(row[:first]) or row[0])
+        name = (' '.join(c for c in row[:first] if c) or row[0])[:16]
         at = '%s第 %d 行' % (where, r + 1)
+        amounts = {}
+        for c in cols['amount']:
+            v = number(row[c['i']])
+            if v is not None:
+                amounts[c['i']] = v * c['scale']
         is_sub, is_total = re.search(r'小计', label), re.search(r'合计|总计|总价|总金额', label)
         if is_sub or is_total:
-            expect = group if is_sub and not is_total else total
-            if amount is not None and seen:
-                stats['totals'] += 1
-                if abs(amount - expect) > TOL:
-                    out.append({'kind': '合计不等于各行之和', 'where': at,
-                                'text': '“%s”写的是 %s，上面各行相加是 %s，差 %s' % (label[:12], fmt(amount), fmt(expect), fmt(amount - expect))})
-            if is_sub:
-                group = 0.0
+            for c in cols['amount']:
+                sm = sums[c['i']]
+                if c['i'] in amounts and sm['seen']:
+                    stats['totals'] += 1
+                    expect = sm['group'] if is_sub and not is_total else sm['total']
+                    if abs(amounts[c['i']] - expect) > TOL:
+                        found.append({'kind': '合计不等于各行之和', 'where': at,
+                                    'text': '“%s”的%s写的是 %s，上面各行相加是 %s，差 %s' % (label[:12], c['head'][:10], fmt(amounts[c['i']]), fmt(expect), fmt(amounts[c['i']] - expect))})
+                if is_sub:
+                    sm['group'] = 0.0
             continue
-        q, p = number(row[qi], True), number(row[pi])
-        if q is not None and p is not None and amount is not None:
+        q = number(row[qi], True)
+        prices = {}
+        for c in cols['price']:
+            v = number(row[c['i']])
+            if v is not None:
+                prices[c['kind']] = v * c['scale']
+        rate = cols['fixed_rate']
+        if cols['rate'] is not None:
+            m = re.match(r'^(\d+(?:\.\d+)?)[%％]$', re.sub(r'\s', '', row[cols['rate']]))
+            rate = float(m.group(1)) / 100 if m else rate
+        data.append((at, name, q, prices, amounts, rate))
+        for i, v in amounts.items():
+            sums[i]['group'] += v
+            sums[i]['total'] += v
+            sums[i]['seen'] = True
+
+    # 每个金额列对哪一列单价：含税对含税、不含税对不含税；金额没写含不含税、单价有两列时，看多数行按哪个算
+    for c in cols['amount']:
+        cand = [c['kind']] if c['kind'] in by_kind else ([k for k in by_kind] if not c['kind'] else ([''] if '' in by_kind else []))
+        usable = [(at, name, q, prices, amounts[c['i']]) for at, name, q, prices, amounts, _ in data if q is not None and c['i'] in amounts]
+        if not cand or not usable:
+            continue
+        fits = {k: sum(1 for _, _, q, prices, a in usable if k in prices and abs(q * prices[k] - a) <= TOL) for k in cand}
+        basis = max(cand, key=lambda k: fits[k])
+        for at, name, q, prices, a in usable:
+            if basis not in prices:
+                continue
             stats['rows'] += 1
-            expect = q * p * pscale
-            if abs(expect - amount) > TOL:
-                out.append({'kind': '数量×单价不等于金额', 'where': at,
-                            'text': '%s：%s × %s = %s，表里写的是 %s' % ((' '.join(c for c in row[:min(qi, pi, ai)] if c) or row[0])[:16], fmt(q), fmt(p * pscale), fmt(expect), fmt(amount))})
-        if amount is not None:
-            group += amount
-            total += amount
-            seen = True
+            expect = q * prices[basis]
+            if abs(expect - a) > TOL:
+                other = [k for k in cand if k != basis and k in prices and abs(q * prices[k] - a) <= TOL]
+                note = '（这一行是按%s单价算的，其他行按%s单价）' % (other[0] or '另一列', basis) if other else ''
+                found.append({'kind': '数量×单价不等于金额', 'where': at,
+                            'text': '%s：%s × %s%s = %s，%s写的是 %s%s' % (name, fmt(q), basis + '单价 ' if basis else '', fmt(prices[basis]), fmt(expect), c['head'][:10], fmt(a), note)})
+
+    # 含税单价 = 不含税单价 ×（1 + 税率）。税率取表里写的；没写就按多数行算出来的整数税率
+    pairs = [(at, name, prices['含税'], prices['不含税'], rate) for at, name, _, prices, _, rate in data if '含税' in prices and '不含税' in prices and prices['不含税'] > 0]
+    if pairs:
+        guess = [round((inc / ex - 1) * 100) / 100 for _, _, inc, ex, _ in pairs]
+        common = max(set(guess), key=guess.count)
+        for at, name, inc, ex, rate in pairs:
+            stats['tax'] += 1
+            r = common if rate is None else rate
+            if abs(ex * (1 + r) - inc) > TOL:
+                found.append({'kind': '含税与不含税单价对不上', 'where': at,
+                            'text': '%s：不含税 %s ×（1 + %s%%）= %s，含税单价写的是 %s%s' % (name, fmt(ex), fmt(r * 100), fmt(ex * (1 + r)), fmt(inc), '' if rate is not None else '（税率按本表多数行推算）')})
+    out += sorted(found, key=lambda x: row_of(x['where']))
 
 
 def check_upper(text, where, out, stats):
@@ -254,7 +313,7 @@ def check_names(texts, customer, others, company, out):
 def check(path, customer='', others=(), company=''):
     body, edge = blocks(path)
     price, names, mentions, texts = [], [], [], list(edge)
-    stats = {'tables': 0, 'rows': 0, 'totals': 0, 'upper': 0, 'upper_alone': 0}
+    stats = {'tables': 0, 'rows': 0, 'totals': 0, 'tax': 0, 'upper': 0, 'upper_alone': 0}
     last, tno = '', 0
     for kind, data in body:
         if kind == 'p':
