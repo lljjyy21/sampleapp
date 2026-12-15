@@ -147,14 +147,15 @@ def find_columns(rows):
         qty = [i for i, h in enumerate(heads) if re.search(r'数量|件数|套数|人数', h) and len(h) <= 12]
         price = [col(i) for i, h in enumerate(heads) if '单价' in h and len(h) <= 16]
         amount = [col(i) for i, h in enumerate(heads) if re.search(r'小计|合价|金额|总价|合计', h) and not re.search(r'单价|税额|税金(?!额)|税率', h) and len(h) <= 16]
-        rate = [i for i, h in enumerate(heads) if '税率' in h and len(h) <= 10]
+        rate = [i for i, h in enumerate(heads) if re.match(r'^(增值税)?税率', h) and len(h) <= 10]
+        tax = [col(i) for i, h in enumerate(heads) if re.search(r'税额|税金(?!额)', h) and not re.search(r'单价|单件|单位', h) and not re.match(r'^(增值税)?税率', h) and len(h) <= 14]
         if len(qty) != 1 or not price or not amount:
             continue
         kinds = [c['kind'] for c in price]
         if len(set(kinds)) != len(kinds) or len(set(c['kind'] for c in amount)) != len(amount):
             return None   # 同一种单价或金额出现两列，分不清谁对谁
         fixed = re.search(r'税率[:：为]?(\d+(?:\.\d+)?)[%％]', ''.join(heads))
-        return {'head': r, 'qty': qty[0], 'price': price, 'amount': amount, 'rate': rate[0] if rate else None,
+        return {'head': r, 'qty': qty[0], 'price': price, 'amount': amount, 'rate': rate[0] if rate else None, 'tax': tax[0] if len(tax) == 1 else None,
                 'fixed_rate': float(fixed.group(1)) / 100 if fixed else None}
     return None
 
@@ -167,10 +168,11 @@ def check_table(rows, where, out, stats):
     row_of = lambda at: int(re.search(r'第 (\d+) 行$', at).group(1))
     stats['tables'] += 1
     qi, first = cols['qty'], min([cols['qty']] + [c['i'] for c in cols['price'] + cols['amount']])
-    width = max([qi] + [c['i'] for c in cols['price'] + cols['amount']])
+    width = max([qi] + [c['i'] for c in cols['price'] + cols['amount']] + ([cols['tax']['i']] if cols['tax'] else []))
     by_kind = {c['kind']: c for c in cols['price']}
     data = []   # (行号, 名称, 数量, {单价种类: 值}, {金额列号: 值})
-    sums = {c['i']: {'group': 0.0, 'total': 0.0, 'seen': False} for c in cols['amount']}
+    summed = cols['amount'] + ([cols['tax']] if cols['tax'] else [])   # 这些列都要核对小计、合计
+    sums = {c['i']: {'group': 0.0, 'total': 0.0, 'seen': False} for c in summed}
     for r in range(cols['head'] + 1, len(rows)):
         row = rows[r]
         if len(row) <= width:
@@ -179,13 +181,13 @@ def check_table(rows, where, out, stats):
         name = (' '.join(c for c in row[:first] if c) or row[0])[:16]
         at = '%s第 %d 行' % (where, r + 1)
         amounts = {}
-        for c in cols['amount']:
+        for c in summed:
             v = number(row[c['i']])
             if v is not None:
                 amounts[c['i']] = v * c['scale']
         is_sub, is_total = re.search(r'小计', label), re.search(r'合计|总计|总价|总金额', label)
         if is_sub or is_total:
-            for c in cols['amount']:
+            for c in summed:
                 sm = sums[c['i']]
                 if c['i'] in amounts and sm['seen']:
                     stats['totals'] += 1
@@ -233,6 +235,7 @@ def check_table(rows, where, out, stats):
 
     # 含税单价 = 不含税单价 ×（1 + 税率）。税率取表里写的；没写就按多数行算出来的整数税率
     pairs = [(at, name, prices['含税'], prices['不含税'], rate) for at, name, _, prices, _, rate in data if '含税' in prices and '不含税' in prices and prices['不含税'] > 0]
+    common = None
     if pairs:
         guess = [round((inc / ex - 1) * 100) / 100 for _, _, inc, ex, _ in pairs]
         common = max(set(guess), key=guess.count)
@@ -242,6 +245,35 @@ def check_table(rows, where, out, stats):
             if abs(ex * (1 + r) - inc) > TOL:
                 found.append({'kind': '含税与不含税单价对不上', 'where': at,
                             'text': '%s：不含税 %s ×（1 + %s%%）= %s，含税单价写的是 %s%s' % (name, fmt(ex), fmt(r * 100), fmt(ex * (1 + r)), fmt(inc), '' if rate is not None else '（税率按本表多数行推算）')})
+    # 税额：两列金额都有时 = 含税金额 − 不含税金额；否则按税率从有的那列金额算
+    tc = cols['tax']
+    if tc:
+        akind = {c['kind']: c['i'] for c in cols['amount']}
+        if common is None:   # 没有两列单价可推算时，用两列金额推算多数行的税率
+            g = [round((a[akind['含税']] / a[akind['不含税']] - 1) * 100) / 100 for _, _, _, _, a, _ in data
+                 if '含税' in akind and '不含税' in akind and akind['含税'] in a and a.get(akind['不含税'], 0) > 0]
+            common = max(set(g), key=g.count) if g else None
+        for at, name, _, _, amounts, rate in data:
+            if tc['i'] not in amounts:
+                continue
+            tax, inc, ex, plain = amounts[tc['i']], amounts.get(akind.get('含税')), amounts.get(akind.get('不含税')), amounts.get(akind.get(''))
+            r, guessed = (rate, '') if rate is not None else (common, '（税率按本表多数行推算）')
+            if inc is not None and ex is not None:
+                expect, how = [inc - ex], '含税金额 %s − 不含税金额 %s' % (fmt(inc), fmt(ex))
+            elif r is None:
+                continue   # 不知道税率，也没有两列金额可相减
+            elif ex is not None:
+                expect, how = [ex * r], '不含税金额 %s × %s%%%s' % (fmt(ex), fmt(r * 100), guessed)
+            elif inc is not None:
+                expect, how = [inc / (1 + r) * r], '含税金额 %s ÷（1 + %s%%）× %s%%%s' % (fmt(inc), fmt(r * 100), fmt(r * 100), guessed)
+            elif plain is not None:   # 金额没写含不含税：两种算法对上一种就算对
+                expect, how = [plain * r, plain / (1 + r) * r], '金额 %s 按 %s%% 税率%s' % (fmt(plain), fmt(r * 100), guessed)
+            else:
+                continue
+            stats['tax_amount'] += 1
+            if all(abs(e - tax) > TOL for e in expect):
+                found.append({'kind': '税额对不上', 'where': at,
+                              'text': '%s：%s = %s，%s写的是 %s' % (name, how, ' 或 '.join(fmt(round(e, 2)) for e in expect), tc['head'][:10], fmt(tax))})
     out += sorted(found, key=lambda x: row_of(x['where']))
 
 
@@ -313,7 +345,7 @@ def check_names(texts, customer, others, company, out):
 def check(path, customer='', others=(), company=''):
     body, edge = blocks(path)
     price, names, mentions, texts = [], [], [], list(edge)
-    stats = {'tables': 0, 'rows': 0, 'totals': 0, 'tax': 0, 'upper': 0, 'upper_alone': 0}
+    stats = {'tables': 0, 'rows': 0, 'totals': 0, 'tax': 0, 'tax_amount': 0, 'upper': 0, 'upper_alone': 0}
     last, tno = '', 0
     for kind, data in body:
         if kind == 'p':
