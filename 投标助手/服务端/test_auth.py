@@ -96,7 +96,6 @@ assert call('POST', '/api/login/config', {'on': True, 'provider': 'aliyun'})[0] 
 assert call('POST', '/api/login/config', {'on': True, 'provider': 'host'})[0] == 200
 st = call('GET', '/api/state')[1]
 assert st['login'] == {'on': True, 'provider': 'host', 'me': None}
-assert call('GET', '/api/projects')[0] == 200                                          # 不登录可以查看
 assert call('POST', '/api/project/new', new, who='经办甲')[0] == 401                   # 自填姓名不再算数
 assert call('POST', '/api/project/new', new, cookie='bid_session=forged')[0] == 401
 
@@ -115,6 +114,22 @@ pid = call('POST', '/api/project/new', new, cookie=ck, who='冒名者')[1]['id']
 p = call('GET', '/api/project', params={'id': pid})[1]
 assert p['history'][0]['who'] == '经办甲'                                              # 记录的是登录的人，不是页面上填的
 assert call('POST', '/api/login/verify', {'phone': '13800000002', 'code': '000000'})[0] == 400
+
+# 开启登录后，其他电脑不登录不能查看；主机本机可以
+open(os.path.join(dirs['资料库'], '机密.txt'), 'w', encoding='utf-8').write('报价底稿')
+remote = [True]
+server.Handler.is_host = lambda self: not remote[0]
+for path, params in [('/api/projects', None), ('/api/project', {'id': pid}), ('/api/list', {'lib': '资料库', 'path': ''}),
+                     ('/api/file', {'lib': '资料库', 'path': '机密.txt'}), ('/api/search', {'q': '报价'}),
+                     ('/api/search/status', None), ('/api/vi', None)]:
+    assert call('GET', path, params=params)[0] == 401, path                           # 未登录
+    assert call('GET', path, params=params, cookie='bid_session=forged')[0] == 401, path
+assert call('GET', '/api/state')[0] == 200                                             # 页面仍能知道“需要登录”
+assert call('GET', '/api/projects', cookie=ck)[0] == 200                               # 登录后可查看
+assert call('GET', '/api/list', params={'lib': '资料库', 'path': ''}, cookie=ck)[0] == 200
+assert call('GET', '/api/login/admin', cookie=ck)[0] == 403                            # 登录的人也看不到名单和验证码
+remote[0] = False
+assert call('GET', '/api/projects')[0] == 200                                          # 主机本机不登录也能查看
 ck2 = login('13800000002')
 assert call('POST', '/api/logout', {}, cookie=ck2)[0] == 200
 assert call('GET', '/api/state', cookie=ck2)[1]['login']['me'] is None                 # 退出后凭证失效
@@ -122,4 +137,6 @@ assert call('POST', '/api/login/remove', {'phone': '13800000001'})[0] == 200
 assert call('POST', '/api/project/new', new, cookie=ck)[0] == 401                      # 移出名单后立刻不能修改
 adm = call('GET', '/api/login/admin')[1]
 assert [r['name'] for r in adm['roster']] == ['复核丁'] and 'access_key_secret' not in adm['sms']
-print('名单、验证码时效与次数、会话、退出、移出名单、接口鉴权场景通过')
+remote[0] = True
+assert call('GET', '/api/projects', cookie=ck)[0] == 401                               # 移出名单后也不能再查看
+print('名单、验证码时效与次数、会话、退出、移出名单、查看需登录、接口鉴权场景通过')
