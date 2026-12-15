@@ -5,6 +5,7 @@
 用法：python content.py 文件.docx --customer 本次招标方 [--others 别的客户1,别的客户2]
 """
 import re, zipfile
+from xml.sax.saxutils import unescape
 from collections import OrderedDict
 
 import vi
@@ -21,6 +22,11 @@ ORG_END = r'(?:股份有限公司|有限责任公司|有限公司|集团|银行|
 ORG = re.compile(r'[一-龥]{2,24}?' + ORG_END + r'(?:[一-龥]{2,12}?(?:分公司|分行|支行))?')
 CASE_WORDS = re.compile(r'业绩|案例|合同|合作|客户名单|服务过|中标')
 STOP = '的为与和及向在是由对给将被从至或、，。；：“”‘’（）()《》 \t'
+
+
+def plain(xml):
+    """一段原文里的文字（&amp; 之类的转义已还原成本来的字）。"""
+    return unescape(vi.text_of(xml))
 
 
 def upper_value(s):
@@ -96,7 +102,7 @@ def blocks(path):
     edge = []
     for n, xml in extra:
         for p in re.findall(r'<w:p[ >].*?</w:p>', xml, re.S):
-            t = vi.text_of(p).strip()
+            t = plain(p).strip()
             if t:
                 edge.append(('页眉' if 'header' in n else '页脚', t))
     return out, edge
@@ -105,7 +111,7 @@ def blocks(path):
 def _blocks(inner):
     for tag, xml in vi.children(inner):
         if tag == 'w:p':
-            yield 'p', vi.text_of(xml)
+            yield 'p', plain(xml)
         elif tag == 'w:tbl':
             rows = []
             for rtag, rxml in vi.children(xml[xml.index('>') + 1:xml.rindex('<')]):
@@ -120,7 +126,7 @@ def _blocks(inner):
                 row = []
                 for cxml, _ in cells:
                     span = re.search(r'<w:gridSpan w:val="(\d+)"', cxml)
-                    row.append(vi.text_of(cxml).strip())
+                    row.append(plain(cxml).strip())
                     row += [''] * (int(span.group(1)) - 1 if span else 0)   # 合并的列补空，保证列对齐
                 rows.append(row)
             yield 'tbl', rows

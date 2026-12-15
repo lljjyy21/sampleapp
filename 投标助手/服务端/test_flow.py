@@ -114,7 +114,22 @@ tender = '第三章 投标人须知\n投标人须提供营业执照复印件。�
 t = call('POST', '/api/ai/read_tender', {'paste': '1'}, {'text': tender})[1]['items']
 assert [x['title'] for x in t] == ['营业执照复印件', '法定代表人授权书', '西服样衣两套'] and t[2]['channel'] == '样衣'
 assert call('POST', '/api/ai/read_tender', {'name': '招标文件.txt'}, tender.encode('utf-8'))[1]['items'] == t
-assert '贴到文本框' in call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, b'%PDF-1.4')[1]['error']
+# PDF 的招标文件直接读：一句话被版面折成两行、每页有页眉页脚，读出来的候选和贴文字的一样
+import test_pdf
+pdf_dir = tempfile.mkdtemp()
+body_lines = ['第三章 投标人须知', '投标人须提供营业执照复印件。投标人应提交法定代表', '人授权书；投标人须提交西服样衣两套。'] + ['其他条款。'] * 10
+pages = ['某某银行招标文件\n%s\n第 %d 页' % ('\n'.join(body_lines[i:i + 3]), i // 3 + 1) for i in range(0, len(body_lines), 3)]
+test_pdf.make_pdf(os.path.join(pdf_dir, 'a.pdf'), pages)
+r = call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, open(os.path.join(pdf_dir, 'a.pdf'), 'rb').read())[1]
+assert r['items'] == t and r['chars'] > 60 and r['note'] == '', r
+test_pdf.make_pdf(os.path.join(pdf_dir, 'b.pdf'), pages[:1] + [None, None])        # 后两页是扫描图片：照读，并说明哪几页没读出来
+r = call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, open(os.path.join(pdf_dir, 'b.pdf'), 'rb').read())[1]
+assert r['items'] == t and '有 2 页是扫描图片' in r['note'] and '第 2、3 页' in r['note'], r
+test_pdf.make_pdf(os.path.join(pdf_dir, 'c.pdf'), [None, None])                    # 整份是扫描件
+st, r = call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, open(os.path.join(pdf_dir, 'c.pdf'), 'rb').read())
+assert st == 400 and '扫描' in r['error'], (st, r)
+st, r = call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, b'%PDF-1.4')
+assert st == 400 and '不是有效的 PDF' in r['error'], (st, r)
 
 # 新项目：从模块库拼装——经济部分放前面、不要“资质证书”、客户名换成新的
 pid = call('POST', '/api/project/new', body={'title': '东方证券职业装采购', 'deadline': '2026-12-31', 'customer': '东方证券股份有限公司、东方证券'})[1]['id']

@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth, search, content, modules, ai
+import rules, vi, auth, search, content, modules, ai, pdftext
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -598,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.6', 'login': self.login_state(),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.7', 'login': self.login_state(),
                             'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
@@ -780,7 +780,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({'ok': True, 'providers': ai_public()})
 
     def read_tender(self, q):
-        """读招标文件，列出要交的材料（候选，人来勾选）。Word、文本文件可以直接读；PDF 请把文字贴进来。"""
+        """读招标文件，列出要交的材料（候选，人来勾选）。Word、PDF、文本文件可以直接读；扫描件没有文字层，读不了。"""
+        note = ''
         if q.get('paste') == '1':
             text = self.body_json().get('text') or ''
         else:
@@ -790,15 +791,25 @@ class Handler(BaseHTTPRequestHandler):
                 os.rename(src, src + ext)
                 src += ext
             try:
-                text, kind = search.extract(src) if ext in ('.docx', '.txt', '.md') else ('', '')
+                if ext == '.pdf':
+                    try:
+                        r = pdftext.extract(src)
+                    except pdftext.PdfError as e:
+                        raise Refuse(str(e))
+                    text, note = r['text'], pdftext.summary(r)
+                    if len(text.strip()) < 50:
+                        raise Refuse('这份 PDF 是扫描件（每页是一张图片，没有文字层），程序读不出文字。请先用带文字识别（OCR）的软件转成文字，再把文字贴到文本框里。'
+                                     if r['scanned'] else '这份 PDF 里没有读出文字。请把文字复制出来贴到文本框里。')
+                else:
+                    text, kind = search.extract(src) if ext in ('.docx', '.txt', '.md') else ('', '')
+                    if kind != '正文可搜':
+                        raise Refuse('这个文件读不出文字。支持 Word（.docx）、PDF 和文本文件；老的 .doc 请先另存为 .docx。')
             finally:
                 if temp:
                     os.remove(src)
-            if kind != '正文可搜':
-                raise Refuse('这个文件读不出文字。招标文件是 PDF 或扫描件时，请把文字复制出来贴到文本框里。')
         if len(text.strip()) < 50:
             raise Refuse('招标文件的文字太少，读不出要求')
-        self.send_json(run_ai(ai.read_tender, text))
+        self.send_json(dict(run_ai(ai.read_tender, text), chars=len(text), note=note))
 
     def split_modules(self, q, who):
         src, name, temp, _ = self.source_file(q, '.docx')

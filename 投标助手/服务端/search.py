@@ -16,6 +16,8 @@ TEXT_EXT = ('.txt', '.md', '.csv')
 IMAGE_EXT = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp')
 MAX_TEXT = 3_000_000
 REFRESH_EVERY = 20
+PDF_PAGES, PDF_MAX_SIZE = 300, 300 * 1024 ** 2   # 进搜索的 PDF：最多读前 300 页；超过 300 MB 的只记文件名
+FORMAT = 2                                       # 索引格式版本。2：PDF 的文字也进索引
 
 
 def hidden(name):
@@ -48,6 +50,15 @@ def extract(path):
                 if 'xl/sharedStrings.xml' not in z.namelist():
                     return '', '正文可搜'
                 return _xml_text(z.read('xl/sharedStrings.xml').decode('utf-8', 'replace'), 'si', 't')[:MAX_TEXT], '正文可搜'
+        if low.endswith('.pdf'):
+            if os.path.getsize(path) > PDF_MAX_SIZE:
+                return '', '仅文件名'
+            import pdftext                      # 用到才加载，启动更快
+            try:
+                text = pdftext.extract(path, PDF_PAGES, MAX_TEXT)['text']
+            except pdftext.PdfError:            # 损坏或要密码：仍然能按文件名和备注找到
+                return '', '仅文件名'
+            return (text, '正文可搜') if text.strip() else ('', '仅文件名')     # 扫描件没有文字层
         if low.endswith(TEXT_EXT):
             with open(path, 'rb') as f:
                 raw = f.read(MAX_TEXT)
@@ -77,6 +88,10 @@ class Index:
             self.db.execute('CREATE TABLE IF NOT EXISTS files (lib TEXT, path TEXT, name TEXT, size INTEGER, mtime REAL,'
                             ' kind TEXT, note TEXT, body TEXT, hay TEXT, PRIMARY KEY (lib, path))')
             self.db.execute('SELECT count(*) FROM files').fetchone()
+            if self.db.execute('PRAGMA user_version').fetchone()[0] < FORMAT:   # 旧版本建的索引里 PDF 只有文件名：删掉这些行，下次更新时重读
+                self.db.execute("DELETE FROM files WHERE lower(path) LIKE '%.pdf'")
+                self.db.execute('PRAGMA user_version = %d' % FORMAT)
+                self.db.commit()
         except sqlite3.DatabaseError:   # 索引文件坏了：它只是缓存，删掉重建
             try:
                 self.db.close()
@@ -84,6 +99,7 @@ class Index:
                 pass
             os.remove(self.db_path)
             self.db = sqlite3.connect(self.db_path, check_same_thread=False)
+            self.db.execute('PRAGMA user_version = %d' % FORMAT)
             self.db.execute('CREATE TABLE files (lib TEXT, path TEXT, name TEXT, size INTEGER, mtime REAL,'
                             ' kind TEXT, note TEXT, body TEXT, hay TEXT, PRIMARY KEY (lib, path))')
 

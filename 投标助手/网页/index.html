@@ -166,7 +166,7 @@ async function showSearch(){
   </section>
   <section><h2>搜索范围</h2><table><tr><th>库</th><th>文件数</th><th>能搜正文</th><th>只能搜文件名和备注</th><th>打不开</th><th>状态</th></tr>
    ${libs.map(l=>`<tr><td>${l}</td><td>${st[l].total}</td><td>${st[l]['正文可搜']}</td><td>${st[l]['仅文件名']}</td><td>${st[l]['读取失败']||''}</td><td>${st[l].online?'<span class="tag ok">已连接</span>':'<span class="tag bad">连不上</span>'}</td></tr>`).join('')}</table>
-   <p class="muted">Word（.docx）、Excel（.xlsx）、PPT（.pptx）和文本文件能搜到里面的文字；图片、PDF、老版 .doc 只能按文件名、所在文件夹和备注搜，所以图片请起好文件名或写备注。
+   <p class="muted">Word（.docx）、Excel（.xlsx）、PPT（.pptx）、PDF 和文本文件能搜到里面的文字（PDF 读前 300 页）；图片、扫描出来的 PDF、带打开密码的 PDF、老版 .doc 只能按文件名、所在文件夹和备注搜，所以图片和扫描件请起好文件名或写备注。
    文件有增删改后约 20 秒内自动更新。上次更新：${r.status.updated||'正在建立'}。 <button class="link" id="rebuild">全部重新读一遍</button></p></section>`;
   $('rebuild').onclick=guard(async()=>{notice('正在重新读取全部文件 …');const x=await api('POST','/api/search/rebuild',null,{});notice('已重新读取 '+x.added+' 个文件');showSearch();});
   $('main').onclick=guard(async e=>{
@@ -362,20 +362,20 @@ function findParaDialog(q){
 function tenderDialog(){
   const p=project,d=dialog(`<h2>让 AI 读招标文件，列出要交的材料</h2>
    <p class="muted">AI 列的是候选：每一条都带着招标文件里的原话，程序已核对这句原话确实在文件里。请对照原文勾选、补漏。${aiHint()}</p>
-   <p><button id="tFile" type="button" ${state.ai.length?'':'disabled'}>选择招标文件（Word 或文本）</button> <span class="muted">PDF 或扫描件请把文字复制出来贴在下面</span></p>
+   <p><button id="tFile" type="button" ${state.ai.length?'':'disabled'}>选择招标文件（Word、PDF 或文本）</button> <span class="muted">带“禁止复制”限制的 PDF 也能读；扫描件（每页是一张图片）读不了，请先做文字识别再贴到下面</span></p>
    <textarea id="tText" rows="5" placeholder="或者把招标文件的文字贴在这里"></textarea>
    <p><button id="tGo" type="button" class="ghost" ${state.ai.length?'':'disabled'}>读贴进来的文字</button></p><div id="tOut"></div>
    <form method="dialog"><p><button class="ghost">关闭</button></p></form>`);
   d.classList.add('wide');
-  const show=r=>{$('tOut').innerHTML=r.items.length?`<p class="muted">由 ${h(r.provider+' '+r.model)} 读出 ${r.items.length} 项，用时 ${r.seconds} 秒。</p>
+  const show=r=>{$('tOut').innerHTML=r.items.length?`<p class="muted">由 ${h(r.provider+' '+r.model)} 读出 ${r.items.length} 项，用时 ${r.seconds} 秒${r.chars?'，招标文件共 '+r.chars+' 字':''}。${r.note?'<b>注意：'+h(r.note)+'，这些页里的要求不在下面的清单里。</b>':''}</p>
     <div style="max-height:40vh;overflow:auto"><table><tr><th style="width:36px"></th><th>材料</th><th>招标文件原话</th><th style="width:60px">介质</th></tr>${r.items.map((x,n)=>`<tr><td><input type="checkbox" data-t="${n}" checked></td><td>${h(x.title)}</td><td class="muted">${h(x.source)}</td><td>${x.channel}</td></tr>`).join('')}</table></div>
-    <p style="margin-top:10px"><label>负责人<input id="tOwner" size="8"></label><label>内部截止<input type="date" id="tDue" max="${p.deadline}"></label> <button id="tAdd" type="button" style="margin-top:20px">把勾选的加入必交件清单</button></p>`:'<p class="muted">AI 没有读出能在原文里核对上的条目。请人工登记。</p>';
+    <p style="margin-top:10px"><label>负责人<input id="tOwner" size="8"></label><label>内部截止<input type="date" id="tDue" max="${p.deadline}"></label> <button id="tAdd" type="button" style="margin-top:20px">把勾选的加入必交件清单</button></p>`:`<p class="muted">AI 没有读出能在原文里核对上的条目。请人工登记。${r.note?'（'+h(r.note)+'）':''}</p>`;
     if($('tAdd'))$('tAdd').onclick=guard(async()=>{const owner=$('tOwner').value.trim(),due=$('tDue').value;if(!owner||!due)return notice('请填负责人和内部截止日期',true);
       const chosen=r.items.filter((x,n)=>$('tOut').querySelector(`[data-t="${n}"]`).checked);let ok=0;const skipped=[];
       for(const x of chosen){try{project=await api('POST','/api/project/act',{id:project.id,seq:project.seq,action:'add_item',title:x.title,source:x.source,owner,due,channel:x.channel});ok++;}catch(e){if(e.code!==422)throw e;skipped.push(e.message);}}
       d.close();showProject();notice(`已加入 ${ok} 项`+(skipped.length?'；跳过：'+skipped.join('；'):''),skipped.length>0);});};
   const run=fn=>guard(async()=>{$('tOut').innerHTML='<p class="muted">AI 正在读，长文件可能要一两分钟 …</p>';try{show(await fn());}catch(e){$('tOut').innerHTML='';throw e;}});
-  $('tFile').onclick=guard(async()=>{const [f]=await pickFile('.docx,.txt,.md');if(f)await run(()=>api('POST','/api/ai/read_tender',{name:f.name},f))();});
+  $('tFile').onclick=guard(async()=>{const [f]=await pickFile('.docx,.pdf,.txt,.md');if(f)await run(()=>api('POST','/api/ai/read_tender',{name:f.name},f))();});
   $('tGo').onclick=run(()=>api('POST','/api/ai/read_tender',{paste:1},{text:$('tText').value}));
 }
 async function drawCustomers(){

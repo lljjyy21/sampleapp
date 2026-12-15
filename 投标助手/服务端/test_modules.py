@@ -151,4 +151,9 @@ try:
     assert '东方证券' in modules.full_text(out) and '\n' in modules.full_text(out)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
+# 文字里的 & < > 在文件里是转义过的：读出来要还原，写回去再转义，来回不走样
+amp = '<w:p><w:r><w:t>A&amp;B 公司 &gt;&gt; 报价 &lt;含税&gt;</w:t></w:r></w:p>'
+assert modules.plain(amp) == 'A&B 公司 >> 报价 <含税>'
+assert modules.plain(modules.set_para_text(amp, modules.plain(amp) + '。')) == 'A&B 公司 >> 报价 <含税>。'
+
 print('拆分、段落查看与修改、换序拼装、编号重排、客户名替换、多来源图片、成品结构检查场景通过')

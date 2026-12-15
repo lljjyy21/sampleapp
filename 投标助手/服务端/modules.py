@@ -110,7 +110,7 @@ def has_cover(src):
     except (KeyError, zipfile.BadZipFile):
         raise ValueError(vi.NOT_DOCX)
     for tag, xml in blocks[:-1]:
-        if tag == 'w:p' and para_style(xml, styles)[1] and vi.text_of(xml).strip():
+        if tag == 'w:p' and para_style(xml, styles)[1] and plain(xml).strip():
             return False
         if '<w:sectPr' in xml:
             return True
@@ -147,7 +147,7 @@ def split(src, out_dir, name=None, meta=None):
                 if tag != 'w:p':
                     continue
                 sname, level = para_style(xml, styles)
-                if 1 <= level <= SPLIT_LEVEL and vi.text_of(xml).strip():
+                if 1 <= level <= SPLIT_LEVEL and plain(xml).strip():
                     at = i
                     while at > 0 and blocks[at - 1][0] == 'w:p' and para_style(blocks[at - 1][1], styles)[0] in ('标书-章号', '标书-部分号'):
                         at -= 1
@@ -160,7 +160,7 @@ def split(src, out_dir, name=None, meta=None):
                 segments.append((0, starts[0][0], None, 0, '封面与目录（拼装时会重新生成，不取用）'))
             for k, (at, hi, level) in enumerate(starts):
                 end = starts[k + 1][0] if k + 1 < len(starts) else len(blocks)
-                segments.append((at, end, hi, level, vi.text_of(blocks[hi][1]).strip()))
+                segments.append((at, end, hi, level, plain(blocks[hi][1]).strip()))
 
             common = [n for n in names if n in ('[Content_Types].xml', '_rels/.rels') or
                       (n.startswith('word/') and n.count('/') == 1 and re.sub(r'\d*\.xml$', '', n[5:]) in KEEP_RELS) or n.startswith('word/theme/')]
@@ -187,7 +187,7 @@ def split(src, out_dir, name=None, meta=None):
                         t = 'word/' + re.search(r'Target="([^"]+)"', r).group(1)
                         if t not in common_data:
                             o.writestr(zipfile.ZipInfo(t), z.read(t), zipfile.ZIP_STORED)   # 图片已是压缩格式，不再压
-                text = vi.text_of(xml)
+                text = plain(xml)
                 while stack and level and stack[-1][0] >= level:
                     stack.pop()
                 entry = {'no': no, 'file': file, 'level': level, 'title': strip_number(level, title) if level else title,
@@ -220,7 +220,7 @@ def module_paragraphs(path, q='', limit=0):
         styles = style_names(z.read('word/styles.xml').decode('utf-8')) if 'word/styles.xml' in z.namelist() else {}
     out, words = [], [w for w in (q or '').split() if w]
     for i, m in enumerate(para_iter(doc)):
-        text = vi.text_of(m[2])
+        text = plain(m[2])
         if text.strip() and all(w in text for w in words):
             out.append({'i': i, 'text': text, 'style': para_style(m[2], styles)[0], 'in_table': m[3]})
             if limit and len(out) >= limit:
@@ -232,7 +232,7 @@ def full_text(path):
     """整份文档的文字，一段一行（给 AI 通读用）。"""
     with zipfile.ZipFile(path) as z:
         doc = z.read('word/document.xml').decode('utf-8')
-    return '\n'.join(t for t in (vi.text_of(m[2]).strip() for m in para_iter(doc)) if t)
+    return '\n'.join(t for t in (plain(m[2]).strip() for m in para_iter(doc)) if t)
 
 
 def para_iter(doc):
@@ -265,6 +265,11 @@ def set_para_text(xml, new_text):
     return out
 
 
+def plain(xml):
+    """一段原文里的文字（&amp; 之类的转义已还原成本来的字）。"""
+    return unesc(vi.text_of(xml))
+
+
 def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
@@ -279,7 +284,7 @@ def rewrite_paragraph(path, i, old_text, new_text):
         items = [(n, z.read(n), z.getinfo(n).compress_type) for n in z.namelist()]
     doc = dict((n, r) for n, r, _ in items)['word/document.xml'].decode('utf-8')
     paras = para_iter(doc)
-    if not 0 <= i < len(paras) or vi.text_of(paras[i][2]) != old_text:
+    if not 0 <= i < len(paras) or plain(paras[i][2]) != old_text:
         raise ValueError('这一段已经被改过了，请刷新后重试')
     s, e, xml, _ = paras[i]
     doc = doc[:s] + set_para_text(xml, new_text) + doc[e:]
@@ -453,7 +458,7 @@ def assemble(module_files, dst, meta=None, rename=None, toc=True):
             out = []
             for tag, bx in vi.children(xml):
                 sname, level = para_style(bx, styles) if tag == 'w:p' else ('', 0)
-                if level and vi.text_of(bx).strip():
+                if level and plain(bx).strip():
                     counters[level] += 1
                     for deeper in range(level + 1, 8):
                         counters[deeper] = 0
@@ -541,7 +546,7 @@ def final_check(path):
         if tag != 'w:p':
             continue
         _, level = para_style(xml, styles)
-        text = vi.text_of(xml).strip()
+        text = plain(xml).strip()
         if not level or not text:
             continue
         headings += 1
@@ -571,7 +576,7 @@ def final_check(path):
     # 待填空白、重复段落：只提醒
     blanks, seen, dup = [], {}, []
     for s, e, xml, _ in para_iter(doc):
-        text = vi.text_of(xml).strip()
+        text = plain(xml).strip()
         if BLANK.search(text):
             blanks.append(text[:30])
         if len(text) >= 60:
