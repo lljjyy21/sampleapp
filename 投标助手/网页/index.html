@@ -233,7 +233,7 @@ async function drawLoginAdmin(){
   box.onclick=guard(async e=>{if(e.target.dataset.rm&&confirm('把这个人移出名单？他会立刻被退出登录。')){await post('/api/login/remove',{phone:e.target.dataset.rm});await drawLoginAdmin();}});
   $('addPerson').onsubmit=guard(async e=>{e.preventDefault();await post('/api/login/person',Object.fromEntries(new FormData(e.target)));await drawLoginAdmin();});
   $('loginCfg').provider.onchange=e=>$('aliFields').hidden=e.target.value!=='aliyun';
-  $('loginCfg').onsubmit=guard(async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.on=!!f.on;await post('/api/login/config',f);state=await api('GET','/api/state');drawMe();notice('已保存');await drawLoginAdmin();});
+  $('loginCfg').onsubmit=guard(async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.on=!!f.on;await post('/api/login/config',f);state=await api('GET','/api/state');notice('已保存');render();});
   $('refreshCodes').onclick=guard(drawLoginAdmin);
 }
 
