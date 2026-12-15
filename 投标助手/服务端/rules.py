@@ -68,9 +68,9 @@ def print_blockers(p):
     if vi:
         c = vi.get('content')
         if c is None:
-            r.append('合卷 Word 稿尚未做报价和客户名检查（请重新上传 Word 稿）')
+            r.append('合卷 Word 稿尚未做内容检查（请重新上传 Word 稿）')
         elif c['total'] and not vi.get('content_ok'):
-            r.append('合卷 Word 稿有 %d 处报价或客户名疑点尚未核对' % c['total'])
+            r.append('合卷 Word 稿有 %d 处内容疑点尚未核对（报价、客户名、结构、前后不一致）' % c['total'])
     if not p['draft']:
         r.append('尚未登记合卷 PDF')
     if not p['checked']:
@@ -139,16 +139,29 @@ def apply(p, who, action, a, file=None):
         revise(p, who, 'VI 格式检查 %s：%s' % (file['name'], '符合新版 VI' if not a['total'] else '%d 处偏差' % a['total']))
         c = a.get('content')
         if c and c['total']:
-            record(p, who, '内容检查 %s：%d 处报价疑点，%d 处别的客户名' % (file['name'], len(c['price']), len(c['names'])))
+            record(p, who, '内容检查 %s：%d 处报价疑点，%d 处别的客户名，%d 处结构问题' % (file['name'], len(c['price']), len(c['names']), len(c.get('structure') or [])))
         p['vi'] = dict(file, total=a['total'], waived=None, content=c, content_ok=None)
         return
     if action == 'confirm_content':
         c = (p['vi'] or {}).get('content')
         if not c or not c['total']:
-            raise RuleError('当前稿没有需要核对的报价或客户名疑点')
+            raise RuleError('当前稿没有需要核对的内容疑点')
         note = need(a.get('reason'), '核对结论（如：业绩表里的客户名属正常；第 3 行金额已与报价负责人确认）')
         p['vi']['content_ok'] = {'by': who, 'note': note, 'time': now()}
-        record(p, who, '已逐条核对 %d 处报价和客户名疑点：%s' % (c['total'], note))
+        record(p, who, '已逐条核对 %d 处内容疑点：%s' % (c['total'], note))
+        return
+    if action == 'set_ai_check':
+        c = (p['vi'] or {}).get('content')
+        if c is None:
+            raise RuleError('请先上传或拼装 Word 稿')
+        if a.get('hash') != p['vi']['hash']:
+            raise RuleError('AI 通读期间 Word 稿已经换了，请对新稿重新通读')
+        items = list(a.get('items') or [])
+        c['total'] += len(items) - len(c.get('ai') or [])
+        c['ai'] = items
+        c['ai_by'] = {'by': who, 'time': now(), 'model': a.get('model', '')}
+        p['vi']['content_ok'] = None       # 疑点变了，之前的核对结论不再算数
+        record(p, who, 'AI 通读全文（%s）：%s' % (a.get('model', ''), '%d 处前后不一致' % len(items) if items else '没有发现前后不一致'))
         return
     if action == 'set_customer':
         name = need(a.get('customer'), '招标方（客户）名称')

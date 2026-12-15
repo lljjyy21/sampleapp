@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth, search, content
+import rules, vi, auth, search, content, modules, ai
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -289,7 +289,72 @@ def content_check(path, customer, pid=None):
     """报价和客户名检查。别的客户 = 客户名单 + 其他项目的招标方。疑点最多留 200 条，免得项目文件过大。"""
     r = content.check(path, customer, load_customers() + project_customers(pid), (CONFIG or {}).get('company') or vi.load_vi()['company'])
     r['price'], r['names'] = r['price'][:200], r['names'][:200]
+    s = modules.final_check(path)           # 结构：标题编号、图片、目录
+    r['structure'], r['info'], r['ai'] = s['items'][:100], s['info'], None
+    r['total'] += len(r['structure'])
     return r
+
+
+# ---------- 模块库（在模板库下面的“模块库”文件夹里）与 AI ----------
+
+MODULE_KEYS = ('no', 'file', 'level', 'title', 'path', 'chars', 'tables', 'images', 'landscape', 'preview')
+
+
+def module_root():
+    d = os.path.join(lib_root('模板库'), '模块库')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def module_sets():
+    out, root = [], module_root()
+    for n in sorted(os.listdir(root)):
+        if hidden(n) or not os.path.isfile(os.path.join(root, n, '_模块.json')):
+            continue
+        try:
+            info = modules.load_index(os.path.join(root, n))
+        except (OSError, ValueError):
+            continue
+        out.append({'set': n, 'source': info.get('source', ''), 'by': info.get('by', ''), 'time': info.get('time', ''),
+                    'modules': [{k: m.get(k) for k in MODULE_KEYS} for m in info['modules']]})
+    return out
+
+
+def module_file(set_name, file):
+    if not re.match(r'^[^/\\]+\.docx$', file or '') or hidden(file) or hidden(set_name or '_'):
+        raise Refuse('模块不存在', 404)
+    path = os.path.join(safe_join(module_root(), set_name), file)
+    if not os.path.isfile(path):
+        raise Refuse('模块不存在', 404)
+    return path
+
+
+def ai_cfg():
+    return (CONFIG or {}).get('ai') or {}
+
+
+def ai_public():
+    """给页面看的 AI 配置：不含密钥。"""
+    return [{'name': p.get('name', ''), 'base_url': p.get('base_url', ''), 'model': p.get('model', ''), 'has_key': bool(p.get('key'))}
+            for p in ai_cfg().get('providers') or []]
+
+
+def run_ai(fn, *args):
+    try:
+        return fn(ai_cfg(), *args)
+    except ai.AIError as e:
+        raise Refuse(str(e))
+
+
+def word_of(p):
+    """项目当前的 Word 稿在硬盘上的位置。"""
+    v = p.get('vi')
+    if not v or not v.get('path'):
+        raise Refuse('这个项目还没有 Word 稿，请先上传或从模块库拼装')
+    path = safe_join(lib_root(v.get('lib', '项目库')), v['path'])
+    if not os.path.isfile(path):
+        raise Refuse('Word 稿文件找不到了：' + v['path'], 404)
+    return path
 
 
 def store_project_file(pid, kind, tmp, name):
@@ -472,6 +537,7 @@ class Handler(BaseHTTPRequestHandler):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
             getattr(self, method)(u.path, q)
+            self.drain()      # 有的操作不需要请求体，但页面可能带了：读掉，免得下一个请求错位
         except Refuse as e:
             self.fail(str(e), e.code)
         except rules.RuleError as e:
@@ -486,10 +552,10 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write('内部错误 %s %s: %r\n' % (method, self.path, e))
             self.fail('服务内部错误，请把主机窗口里的提示发给开发人员。', 500)
 
-    def fail(self, message, code):
-        # 出错时请求体可能还没读完，读掉再应答，避免连接错位
+    def drain(self):
         n = int(self.headers.get('Content-Length') or 0)
         if n and not self._consumed:
+            self._consumed = True
             if n > 512 * 1024 ** 2:
                 self.close_connection = True
             else:
@@ -498,6 +564,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     n -= len(chunk)
+
+    def fail(self, message, code):
+        self.drain()          # 出错时请求体可能还没读完，读掉再应答，避免连接错位
         try:
             self.send_json({'error': message}, code)
         except OSError:
@@ -529,7 +598,8 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.5', 'login': self.login_state(),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.6', 'login': self.login_state(),
+                            'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
             self.host_only()
@@ -539,6 +609,9 @@ class Handler(BaseHTTPRequestHandler):
                             'roster': [{'phone': k, 'name': v['name']} for k, v in sorted(a.roster().items(), key=lambda x: x[1]['name'])]})
         elif path == '/api/vi':
             self.send_json(vi.load_vi())
+        elif path == '/api/ai/config':
+            self.host_only()
+            self.send_json({'providers': ai_public(), 'presets': ai.PRESETS, 'modes': list(ai.MODES)})
         elif login_on() and not self.me():   # 开启登录后，查看也要先登录，主机也一样；主机不登录只能进设置
             raise Refuse('请先用手机号登录后再查看', 401)
         elif path == '/api/search':
@@ -553,6 +626,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_path(safe_join(lib_root(q.get('lib')), q.get('path')), q.get('dl') == '1')
         elif path == '/api/projects':
             self.send_json(list_projects())
+        elif path == '/api/modules':
+            self.send_json({'sets': module_sets(), 'modes': list(ai.MODES)})
+        elif path == '/api/module':
+            ps = modules.module_paragraphs(module_file(q.get('set'), q.get('file')), q.get('q', ''))
+            self.send_json({'paragraphs': ps[:400], 'more': max(0, len(ps) - 400)})
+        elif path == '/api/project/paras':
+            if len((q.get('q') or '').strip()) < 2:
+                raise Refuse('请输入至少两个字来找段落')
+            ps = modules.module_paragraphs(word_of(load_project(q.get('id'))), q.get('q'), 61)
+            self.send_json({'paragraphs': ps[:60], 'more': len(ps) > 60})
         elif path == '/api/project':
             self.send_json(dict(rules.view(load_project(q.get('id'))), id=q.get('id')))
         else:
@@ -567,6 +650,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'ok': True})
         if path.startswith('/api/login/') or path == '/api/logout':
             return self.login_post(path)
+        if path in ('/api/ai/config', '/api/ai/test'):
+            return self.ai_admin(path)
         self.may_edit()
         who = self.who()
         if path == '/api/mkdir':
@@ -630,8 +715,168 @@ class Handler(BaseHTTPRequestHandler):
                     os.remove(src)
         elif path == '/api/vi/unify':
             self.unify(q, who)
+        elif path == '/api/ai/polish':
+            b = self.body_json()
+            self.send_json(run_ai(ai.polish, b.get('text'), b.get('mode') or '润色', b.get('note') or ''))
+        elif path == '/api/ai/read_tender':
+            self.read_tender(q)
+        elif path == '/api/modules/split':
+            self.split_modules(q, who)
+        elif path == '/api/module/rewrite':
+            b = self.body_json()
+            f = module_file(b.get('set'), b.get('file'))
+            new = rules.need(b.get('new'), '改后的文字')
+            try:
+                modules.rewrite_paragraph(f, int(b.get('i', -1)), b.get('old') or '', new)
+            except ValueError as e:
+                raise Refuse(str(e), 409)
+            with LOCK:      # 模块是公共的，谁改了什么要留底
+                log_path = os.path.join(os.path.dirname(f), '_修改记录.json')
+                try:
+                    with open(log_path, encoding='utf-8') as fh:
+                        log = json.load(fh)
+                except (OSError, ValueError):
+                    log = []
+                log.append({'time': rules.now(), 'who': who, 'file': b.get('file'), 'old': b.get('old'), 'new': new, 'ai': b.get('ai') or ''})
+                save_json(log_path, log)
+            get_index().refresh(force=True)
+            self.send_json({'ok': True})
+        elif path == '/api/project/assemble':
+            self.assemble(q, who)
+        elif path == '/api/project/rewrite':
+            self.rewrite_word(q, who)
+        elif path == '/api/project/ai_check':
+            pid = q.get('id')
+            p = load_project(pid)
+            src, h = word_of(p), p['vi']['hash']
+            r = run_ai(ai.consistency, modules.full_text(src))      # 可能要几分钟；期间不锁项目，提交时核对还是不是同一稿
+            seq = load_project(pid)['seq']
+            view = commit(pid, seq, who, 'set_ai_check', {'hash': h, 'items': r['items'], 'model': '%s %s' % (r['provider'], r['model'])})
+            self.send_json({'project': dict(view, id=pid), 'found': len(r['items']), 'dropped': r['dropped'], 'seconds': r['seconds'], 'chars': r['chars']})
         else:
             raise Refuse('没有这个地址', 404)
+
+    def ai_admin(self, path):
+        self.host_only()
+        if path == '/api/ai/test':
+            return self.send_json({'results': ai.test(ai_cfg())})
+        old = {p.get('name'): p for p in ai_cfg().get('providers') or []}
+        out = []
+        for p in (self.body_json().get('providers') or [])[:6]:
+            name, url, model = (p.get('name') or '').strip()[:30], (p.get('base_url') or '').strip().rstrip('/'), (p.get('model') or '').strip()[:80]
+            if not name or not url and not model:
+                continue
+            if not re.match(r'^https?://[^\s/]+', url) or not model:
+                raise Refuse('“%s”要填齐地址（http:// 或 https:// 开头）和模型名称' % name)
+            key = (p.get('key') or '').strip() or old.get(name, {}).get('key', '')
+            if not key and name != 'local':
+                raise Refuse('“%s”还没有填密钥' % name)
+            out.append({'name': name, 'base_url': url, 'model': model, 'key': key})
+        cfg = dict(CONFIG)
+        cfg['ai'] = {'providers': out}
+        with LOCK:
+            save_json(CONFIG_PATH, cfg)
+            load_config()
+        self.send_json({'ok': True, 'providers': ai_public()})
+
+    def read_tender(self, q):
+        """读招标文件，列出要交的材料（候选，人来勾选）。Word、文本文件可以直接读；PDF 请把文字贴进来。"""
+        if q.get('paste') == '1':
+            text = self.body_json().get('text') or ''
+        else:
+            src, name, temp, _ = self.source_file(q)
+            ext = os.path.splitext(name)[1].lower()
+            if temp:                 # 临时文件没有扩展名，读文字要靠扩展名认类型
+                os.rename(src, src + ext)
+                src += ext
+            try:
+                text, kind = search.extract(src) if ext in ('.docx', '.txt', '.md') else ('', '')
+            finally:
+                if temp:
+                    os.remove(src)
+            if kind != '正文可搜':
+                raise Refuse('这个文件读不出文字。招标文件是 PDF 或扫描件时，请把文字复制出来贴到文本框里。')
+        if len(text.strip()) < 50:
+            raise Refuse('招标文件的文字太少，读不出要求')
+        self.send_json(run_ai(ai.read_tender, text))
+
+    def split_modules(self, q, who):
+        src, name, temp, _ = self.source_file(q, '.docx')
+        try:
+            set_name = safe_name((q.get('set') or '').strip() or os.path.splitext(name)[0])
+            folder = os.path.join(module_root(), set_name)
+            if os.path.exists(folder):
+                if q.get('replace') != '1':
+                    raise Refuse('模块库里已经有“%s”。换个名字，或者勾选“替换原有的”。' % set_name, 409)
+                shutil.move(folder, os.path.join(module_root(), '_旧_%s_%s' % (time.strftime('%m%d-%H%M%S'), set_name)))   # 旧的不删，改名藏起来
+            try:
+                info = modules.split(src, folder, set_name, {'company': CONFIG.get('company')})
+            except (ValueError, KeyError) as e:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise Refuse(str(e) if isinstance(e, ValueError) else vi.NOT_DOCX)
+            info.update(by=who, time=rules.now())
+            save_json(os.path.join(folder, '_模块.json'), info)
+            get_index().refresh(force=True)
+            ms = info['modules']
+            self.send_json({'set': set_name, 'count': len(ms), 'images': sum(m['images'] for m in ms), 'tables': sum(m['tables'] for m in ms),
+                            'chars': sum(m['chars'] for m in ms), 'content_unchanged': info['unify'].get('content_unchanged')})
+        finally:
+            if temp and os.path.exists(src):
+                os.remove(src)
+
+    def register_word(self, pid, seq, who, dst, report):
+        """一份新的 Word 稿进项目：做完内容检查，连同 VI 检查结果一起登记。上传统一、拼装、改段落都走这里。"""
+        rel = os.path.relpath(dst, lib_root('项目库')).replace(os.sep, '/')
+        report.update(name=os.path.basename(dst), lib='项目库', path=rel)
+        report['content'] = content_check(dst, load_project(pid).get('customer', '') if pid else '', pid)
+        f = {'name': os.path.basename(dst), 'hash': sha256(dst), 'lib': '项目库', 'path': rel}
+        report['project'] = dict(commit(pid, seq, who, 'set_vi', {'total': report['check']['total'], 'content': report['content']}, lambda: f), id=pid)
+        return report
+
+    def check_seq(self, pid, seq):
+        project_path(pid)
+        p = load_project(pid)
+        if str(p['seq']) != str(seq):
+            raise Refuse('这个项目刚被别人改过，页面已自动刷新，请确认后重试。', 409)
+        return p
+
+    def assemble(self, q, who):
+        pid, b = q.get('id'), self.body_json()
+        p = self.check_seq(pid, q.get('seq'))
+        files = [module_file(m.get('set'), m.get('file')) for m in (b.get('modules') or [])[:2000] if isinstance(m, dict)]
+        if not files:
+            raise Refuse('请至少选择一个模块')
+        rename = {str(a).strip(): str(c).strip() for a, c in (b.get('rename') or [])[:50] if str(a).strip() and str(c).strip()}
+        meta = {k: str(b.get(k) or '') for k in ('project', 'doc_name', 'part', 'copy', 'project_no', 'subtitle', 'party', 'date')}
+        meta.update(company=CONFIG.get('company'), cover='add', project=meta['project'] or p['title'])
+        folder = os.path.join(lib_root('项目库'), pid, 'VI统一')
+        os.makedirs(folder, exist_ok=True)
+        dst = free_path(folder, time.strftime('%m%d-%H%M%S_') + re.sub(r'[<>:"/\\|?*\s]+', '_', p['title'])[:40] + '_拼装.docx')
+        try:
+            report = modules.assemble(files, dst, meta, rename)
+        except (ValueError, KeyError) as e:
+            raise Refuse(str(e) if isinstance(e, ValueError) else '有模块文件损坏，无法拼装')
+        self.send_json(self.register_word(pid, q.get('seq'), who, dst, report))
+
+    def rewrite_word(self, q, who):
+        """改项目 Word 稿里的一段文字：另存一份新稿再改，旧稿留着；新稿重新过一遍全部检查。"""
+        pid, b = q.get('id'), self.body_json()
+        p = self.check_seq(pid, q.get('seq'))
+        src = word_of(p)
+        new = rules.need(b.get('new'), '改后的文字')
+        stem = re.sub(r'^\d{4}-\d{6}_|（\d+）$', '', os.path.splitext(os.path.basename(src))[0])
+        dst = free_path(os.path.join(lib_root('项目库'), pid, 'VI统一'), time.strftime('%m%d-%H%M%S_') + stem + '.docx')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+        try:
+            modules.rewrite_paragraph(dst, int(b.get('i', -1)), b.get('old') or '', new)
+        except ValueError as e:
+            os.remove(dst)
+            raise Refuse(str(e), 409)
+        backup = os.path.join(os.path.dirname(dst), '_改前备份_' + os.path.basename(dst))
+        if os.path.exists(backup):      # 旧稿本身就是备份，不用再留一份
+            os.remove(backup)
+        self.send_json(self.register_word(pid, q.get('seq'), who, dst, {'check': vi.check(dst)}))
 
     def login_state(self):
         if not configured():
@@ -737,12 +982,11 @@ class Handler(BaseHTTPRequestHandler):
                 meta = {k: q.get(k, '') for k in ('project', 'doc_name', 'part', 'copy', 'cover', 'project_no', 'subtitle', 'party', 'date', 'auto_chapter')}
                 meta['company'] = q.get('company') or CONFIG.get('company')
                 report = vi.unify(src, dst, meta)
-            rel = os.path.relpath(dst, lib_root('项目库')).replace(os.sep, '/')
-            report.update(name=os.path.basename(dst), lib='项目库', path=rel)
-            report['content'] = content_check(dst, load_project(pid).get('customer', '') if pid else q.get('customer', ''), pid)
             if pid:
-                f = {'name': os.path.basename(dst), 'hash': sha256(dst), 'lib': '项目库', 'path': rel}
-                report['project'] = dict(commit(pid, q.get('seq'), who, 'set_vi', {'total': report['check']['total'], 'content': report['content']}, lambda: f), id=pid)
+                self.register_word(pid, q.get('seq'), who, dst, report)
+            else:
+                report.update(name=os.path.basename(dst), lib='项目库', path=os.path.relpath(dst, lib_root('项目库')).replace(os.sep, '/'))
+                report['content'] = content_check(dst, q.get('customer', ''))
             self.send_json(report)
         finally:
             if temp and os.path.exists(src):

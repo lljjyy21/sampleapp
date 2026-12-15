@@ -99,7 +99,7 @@ r2 = call('POST', '/api/vi/check', {'name': '脏稿.docx', 'customer': '甲银�
 assert [x['kind'] for x in r2['price'] + r2['names']] == ['数量×单价不等于金额', '出现别的客户名称', '出现别的客户名称'] and r2['known'] == 4
 assert r2['names'][0]['where'] == '正文“感谢乙银行和丙保险的信任。”' and sorted(x['text'][:5] for x in r2['names']) == ['“丙保险”', '“乙银行”']
 r2 = call('POST', '/api/vi/unify', {'id': pid, 'seq': p['seq'], 'name': '脏稿.docx', 'mode': 'check'}, open(dirty, 'rb').read(), **K)[1]
-assert r2['content']['total'] == 3 and any('3 处报价或客户名疑点尚未核对' in x for x in r2['project']['print_blockers'])
+assert r2['content']['total'] == 3 and any('3 处内容疑点尚未核对' in x for x in r2['project']['print_blockers'])
 assert act(r2['project'], action='confirm_content', reason='')[0] == 422
 p = act(r2['project'], action='confirm_content', reason='已改正并与报价负责人核对')[1]
 assert not any('疑点' in x for x in p['print_blockers']) and p['vi']['content_ok']['by'] == '经办甲'

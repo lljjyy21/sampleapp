@@ -80,13 +80,21 @@ assert q['customer'] == '' and any('尚未填写招标方' in x for x in print_b
 apply(q, '经办甲', 'set_customer', {'customer': '甲银行'})
 assert not any('招标方' in x for x in print_blockers(q))
 apply(q, '经办甲', 'set_vi', {'total': 0}, f('旧接口.docx'))
-assert any('尚未做报价和客户名检查' in x for x in print_blockers(q))
+assert any('尚未做内容检查' in x for x in print_blockers(q))
 found = {'total': 2, 'price': [{'kind': '数量×单价不等于金额', 'where': '第 1 个表格第 3 行', 'text': ''}], 'names': [{'kind': '出现别的客户名称', 'where': '正文', 'text': ''}]}
 apply(q, '经办甲', 'set_vi', {'total': 0, 'content': found}, f('合卷.docx'))
-assert any('2 处报价或客户名疑点尚未核对' in x for x in print_blockers(q))
+assert any('2 处内容疑点尚未核对' in x for x in print_blockers(q))
 assert '请填写核对结论' in refused(q, '经办甲', 'confirm_content', {'reason': ' '})
 apply(q, '复核丁', 'confirm_content', {'reason': '业绩表里的乙银行属正常；第 3 行已改'})
 assert not any('疑点' in x for x in print_blockers(q)) and q['vi']['content_ok']['by'] == '复核丁' and '已逐条核对 2 处' in q['history'][-1]['action']
+# AI 通读：疑点并入总数，之前的核对结论作废；通读的必须是当前这一稿；重新通读是替换不是累加
+assert '已经换了' in refused(q, '经办甲', 'set_ai_check', {'hash': '别的稿', 'items': []})
+h0 = q['vi']['hash']
+apply(q, '经办甲', 'set_ai_check', {'hash': h0, 'model': 'kimi', 'items': [{'kind': 'AI：前后说法不一致', 'where': '', 'text': ''}]})
+assert q['vi']['content']['total'] == 3 and q['vi']['content_ok'] is None and any('3 处内容疑点尚未核对' in x for x in print_blockers(q))
+apply(q, '经办甲', 'set_ai_check', {'hash': h0, 'model': 'kimi', 'items': []})
+assert q['vi']['content']['total'] == 2 and q['vi']['content']['ai'] == [] and '没有发现前后不一致' in q['history'][-1]['action']
+apply(q, '复核丁', 'confirm_content', {'reason': '已核对'})
 apply(q, '经办甲', 'set_draft', {}, f('合卷.pdf'))
 assert q['vi']['content_ok']                                   # 登记 PDF 不清除核对结论
 apply(q, '经办甲', 'set_customer', {'customer': '丙银行'})

@@ -49,6 +49,11 @@ dialog{border:1px solid var(--line);border-top:3px solid var(--gold);border-radi
 dialog::backdrop{background:rgba(51,50,53,.45)}
 .steps{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}.steps span{font-size:12px;padding:2px 10px;border-radius:0;border:1px solid var(--light);color:var(--gray)}.steps span.done{background:var(--gold);border-color:var(--gold);color:#fff;font-weight:700}
 footer{max-width:1180px;margin:8px auto 28px;padding:10px 20px 0;border-top:1px solid var(--gold);color:var(--gray);font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}footer b{color:var(--gold);letter-spacing:.1em}
+.mods{max-height:46vh;overflow:auto;border:1px solid var(--line);margin:8px 0}.mods .m{display:flex;gap:8px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--line)}
+.mods .m.l1{background:var(--head);font-weight:700}.mods .m.l2{background:var(--zebra);font-weight:700}.mods .m.off .t{color:var(--light);text-decoration:line-through}.mods .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.mods button{padding:0 8px;font-size:13px}.mods .set{padding:6px 10px;background:var(--ink);color:#fff;font-size:13px}
+.para{padding:8px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:flex-start}.para div{flex:1;min-width:0;overflow-wrap:anywhere}.para button{padding:2px 10px;font-size:13px}
+textarea{width:100%;line-height:1.6}dialog.wide{width:min(980px,96vw)}
 @media(max-width:700px){td.act{white-space:normal}}
 </style>
 </head>
@@ -67,7 +72,7 @@ footer{max-width:1180px;margin:8px auto 28px;padding:10px 20px 0;border-top:1px 
 'use strict';
 const $=id=>document.getElementById(id);
 const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const TABS=[['projects','项目'],['资料库','资料库'],['模板库','模板库'],['图片库','图片库'],['vi','格式统一'],['settings','设置']];
+const TABS=[['projects','项目'],['资料库','资料库'],['模板库','模板库'],['图片库','图片库'],['modules','模块库'],['vi','格式统一'],['settings','设置']];
 let state={},tab='projects',project=null,paths={资料库:'',模板库:'',图片库:''},search={},viSpec=null,timer=null;
 
 function notice(text,err){const n=$('notice');n.textContent=text;n.className=err?'err':'';clearTimeout(notice.t);if(text)notice.t=setTimeout(()=>n.textContent='',err?9000:3000);}
@@ -93,7 +98,7 @@ function pickFile(accept,multiple){return new Promise(ok=>{
   i.onchange=()=>{const files=[...i.files];i.remove();ok(files);};
   i.addEventListener('cancel',()=>{i.remove();ok([]);});
   i.click();});}
-function dialog(html){const d=$('dlg');d.innerHTML=html;d.showModal();return d;}
+function dialog(html){const d=$('dlg');d.className='';d.innerHTML=html;if(!d.open)d.showModal();return d;}
 
 // ---------- 框架 ----------
 async function boot(){
@@ -137,7 +142,7 @@ function render(){
   if(locked&&state.is_host){project=null;tab='settings';$('nav').innerHTML='<button data-tab="settings" class="on">设置</button>';return showSettings();}
   if(locked){$('nav').innerHTML='';project=null;$('main').innerHTML='<section><h2>请先登录</h2><p>查看项目、资料库、模板库、图片库和搜索，都需要先用手机号登录。只有管理员加进人员名单的手机号可以登录。</p><p><button id="gateLogin">手机号登录</button></p></section>';$('gateLogin').onclick=showLogin;return;}
   $('nav').innerHTML=TABS.map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'on':''}" ${!state.configured&&k!=='settings'?'disabled':''}>${n}</button>`).join('');
-  ({projects:project?showProject:showProjects,vi:showVi,settings:showSettings,search:showSearch}[tab]||showLib)();
+  ({projects:project?showProject:showProjects,vi:showVi,settings:showSettings,search:showSearch,modules:showModules}[tab]||showLib)();
 }
 $('gs').onsubmit=e=>{e.preventDefault();if(!state.configured)return;gQuery=$('gq').value.trim();gLib='';tab='search';render();};
 // ---------- 全局搜索 ----------
@@ -199,6 +204,7 @@ async function showSettings(){
    <p>同一局域网内的电脑不用安装任何东西，用 Chrome 或 Edge 打开：${lan}。打开后在右上角填自己的姓名，即可查看和登记，所有人看到的是同一份数据。</p>
    <p class="muted">打不开时：确认主机上的投标助手窗口还开着；Windows 防火墙首次弹窗要点“允许访问”（专用网络）。三个库是普通文件夹，也可以在主机上右键“共享”，让同事在资源管理器里直接成批复制文件。</p></section>
   ${state.configured&&!(state.login.on&&!state.login.me)?'<section id="custBox"><h2>客户名单</h2><p class="muted">正在读取 …</p></section>':''}
+  ${state.configured&&state.is_host?'<section id="aiBox"><h2>AI 服务</h2><p class="muted">正在读取 …</p></section>':''}
   ${state.configured&&state.is_host?'<section id="loginAdmin"><h2>登录与人员名单</h2><p class="muted">正在读取 …</p></section>':state.configured?`<section><h2>登录</h2><p>${state.login.on?'已开启手机号登录：只有名单里的人登录后才能修改，其他人只能查看。':'未开启登录，姓名由各人自己填写。'}<span class="muted"> 人员名单和登录设置只能在主机上调整。</span></p></section>`:''}
   <section><h2>当前生效的 VI：${h(viSpec.name)}</h2>
    <p>字体：<b>${h(viSpec.font)}</b>。<span class="muted">${h(viSpec.font_note)}</span></p>
@@ -214,6 +220,163 @@ async function showSettings(){
     state=await api('GET','/api/state');notice('已保存');if(first)tab='projects';render();});
   if($('custBox'))drawCustomers().catch(e=>notice(e.message,true));
   if($('loginAdmin'))drawLoginAdmin().catch(e=>notice(e.message,true));
+  if($('aiBox'))drawAi().catch(e=>notice(e.message,true));
+}
+async function drawAi(){
+  const c=await api('GET','/api/ai/config'),saved=Object.fromEntries(c.providers.map(p=>[p.name,p]));
+  const names=c.providers.map(p=>p.name).concat(Object.keys(c.presets).filter(n=>!saved[n]));
+  $('aiBox').innerHTML=`<h2>AI 服务</h2>
+   <p>AI 用来改写文字、通读全文查前后不一致、读招标文件列必交件。<b>它只出候选，采用要人点头。</b>可以同时配几个：排在最前面的先用，连不上时自动换下一个。</p>
+   <form id="aiForm"><table><tr><th style="width:62px">启用</th><th style="width:62px">首选</th><th style="width:150px">服务</th><th>地址</th><th style="width:190px">模型名称</th><th style="width:190px">密钥</th></tr>
+   ${names.map((n,i)=>{const p=saved[n]||c.presets[n],on=!!saved[n];return `<tr><td><input type="checkbox" name="on_${n}" ${on?'checked':''}></td><td><input type="radio" name="first" value="${n}" ${i===0&&on?'checked':''}></td>
+     <td>${h((c.presets[n]||{}).label||n)}</td><td><input name="url_${n}" value="${h(p.base_url)}" style="width:100%"></td><td><input name="model_${n}" value="${h(p.model)}" style="width:100%" ${n==='local'?'placeholder="如 qwen2.5:14b"':''}></td>
+     <td>${n==='local'?'<span class="muted">不需要</span>':`<input type="password" name="key_${n}" style="width:100%" autocomplete="off" placeholder="${p.has_key?'已保存，留空表示不变':'sk-…'}">`}</td></tr>`;}).join('')}</table>
+   <p style="margin-top:10px"><button>保存 AI 设置</button> <button type="button" class="ghost" id="aiTest">测试能不能连上</button> <span id="aiResult" class="muted"></span></p></form>
+   <p class="muted"><b>Kimi、DeepSeek</b>：标书里被处理的文字会发到这家服务商，按用量收费；主机要能上外网。密钥只保存在主机的配置文件里，不会发给其他电脑的页面。<br>
+   <b>局域网里的本地模型</b>：在另一台电脑上装 Ollama 或 LM Studio 并打开“局域网访问”，把地址里的 IP 改成那台电脑的（Ollama 默认端口 11434，LM Studio 默认 1234，末尾都是 /v1）。文字不出公司网络，不花钱；效果取决于那台电脑能跑多大的模型。<br>
+   通读全文一次要把整份标书发过去（一份 18 万字的标书大约相当于十几万字的用量），模型要支持长文本；本地小模型通常读不下整份。</p>`;
+  const f=$('aiForm');
+  f.onsubmit=guard(async e=>{e.preventDefault();
+    const rows=names.filter(n=>f['on_'+n].checked).map(n=>({name:n,base_url:f['url_'+n].value,model:f['model_'+n].value,key:f['key_'+n]?f['key_'+n].value:''}));
+    const first=f.first.value;rows.sort((a,b)=>(b.name===first)-(a.name===first));
+    await api('POST','/api/ai/config',null,{providers:rows});state=await api('GET','/api/state');notice('已保存');drawAi();});
+  $('aiTest').onclick=guard(async()=>{$('aiResult').textContent='正在测试（每个服务发一句话）…';
+    const r=await api('POST','/api/ai/test',null,{});
+    $('aiResult').innerHTML=r.results.length?r.results.map(x=>`${h((c.presets[x.name]||{}).label||x.name)}：${x.ok?`<span class="tag ok">通，${x.seconds} 秒</span>`:`<span class="tag bad">不通</span> ${h(x.error)}`}`).join('　'):'还没有保存任何服务';});
+}
+
+// ---------- AI 改写（模块库和项目稿共用） ----------
+const aiHint=()=>state.ai&&state.ai.length?'':'（还没有配置 AI 服务，只能手改；请管理员在主机的“设置”页配置）';
+function polishDialog(text,onAdopt,back){
+  const d=dialog(`<h2>改这段文字</h2>
+   <label style="display:flex">原文<textarea id="pOld" rows="4" ${onAdopt?'readonly':''} placeholder="把要改的文字贴在这里">${h(text)}</textarea></label>
+   <p><label>让 AI 怎么改<select id="pMode">${state.ai_modes.map(m=>`<option>${m}</option>`).join('')}</select></label><label>补充说明（可不填）<input id="pNote" size="34" placeholder="如：客户统一称“贵行”"></label>
+   <button id="pGo" type="button" style="margin-top:20px" ${state.ai.length?'':'disabled'}>让 AI 改</button> <span class="muted">${aiHint()}</span></p>
+   <label style="display:flex">改后（AI 给的是候选，可以直接再手改）<textarea id="pNew" rows="6">${h(onAdopt?text:'')}</textarea></label>
+   <div id="pWarn"></div>
+   <p><button id="pUse" type="button">${onAdopt?'采用，写回文档':'复制改后的文字'}</button> <button type="button" class="ghost" id="pClose">${back?'返回':'关闭'}</button>
+   <span class="muted">AI 不许改数字、金额、日期和名称；改后与原文的数字不一致时这里会警告。</span></p>`);
+  let from='';
+  $('pGo').onclick=guard(async()=>{const src=$('pOld').value.trim();if(!src)return notice('请先填原文',true);
+    $('pGo').disabled=true;$('pWarn').innerHTML='<p class="muted">AI 正在改 …</p>';
+    try{const r=await api('POST','/api/ai/polish',null,{text:src,mode:$('pMode').value,note:$('pNote').value});
+      $('pNew').value=r.text;from=r.provider+' '+r.model;
+      $('pWarn').innerHTML=(r.warnings.length?`<ul class="reasons">${r.warnings.map(w=>`<li>${h(w)}</li>`).join('')}</ul>`:'<p><span class="tag ok">数字、金额与原文一致</span></p>')+`<p class="muted">由 ${h(from)} 生成，用时 ${r.seconds} 秒。</p>`;
+    }catch(e){$('pWarn').innerHTML='';throw e;}finally{$('pGo').disabled=false;}});
+  $('pClose').onclick=()=>{d.close();if(back)back();};
+  $('pUse').onclick=guard(async()=>{const v=$('pNew').value.trim();if(!v)return notice('改后的文字是空的',true);
+    if(!onAdopt){await navigator.clipboard.writeText(v);return notice('已复制');}
+    if(v===text.trim())return notice('文字没有变化',true);
+    $('pUse').disabled=true;try{await onAdopt(v,from);d.close();}finally{if($('pUse'))$('pUse').disabled=false;}});
+}
+
+// ---------- 模块库 ----------
+let modSets=null,modFilter='';
+async function splitToModules(f){
+  const stem=f.name.replace(/\.docx$/i,''),set=(prompt('给这套模块起个名字（以后拼装时按这个名字找）',stem)||'').trim();if(!set)return;
+  const params={set};let body;if(f.lib){params.lib=f.lib;params.path=f.path;}else{params.name=f.name;body=f;}
+  notice('正在拆分 '+f.name+'，大文件需要十几秒 …');let r;
+  try{r=await api('POST','/api/modules/split',params,body);}
+  catch(e){if(e.code!==409||!confirm(e.message+'\n\n要替换吗？（原来那套会改名留在文件夹里，不会删除）'))throw e;r=await api('POST','/api/modules/split',{...params,replace:1},body);}
+  notice(`已拆成 ${r.count} 个模块（${r.chars} 字、${r.tables} 张表、${r.images} 张图）`);modSets=null;showModules();
+}
+async function showModules(){
+  modSets=modSets||(await api('GET','/api/modules')).sets;
+  const row=(s,m)=>`<tr data-k="${h((m.title+m.path.join(' ')+m.preview).toLowerCase())}"><td style="padding-left:${10+Math.max(0,m.level-1)*18}px">${m.level<=2?'<b>':''}<button class="link" data-set="${h(s.set)}" data-file="${h(m.file)}" data-title="${h(m.title)}">${h(m.title)}</button>${m.level<=2?'</b>':''}
+    ${m.landscape?' <span class="tag">横向</span>':''}</td><td class="muted">${m.chars} 字${m.tables?' · '+m.tables+' 表':''}${m.images?' · '+m.images+' 图':''}</td><td class="muted">${h(m.preview)}</td>
+    <td class="act"><a href="${fileUrl('模板库','模块库/'+s.set+'/'+m.file,true)}">下载</a></td></tr>`;
+  $('main').innerHTML=`<section><h1>模块库</h1>
+   <p>把一份做好的标书按标题拆成一个个模块（每个模块带着自己的文字、表格和图片），以后做新标书时<b>挑模块、排顺序、换客户名</b>，程序拼成整份 Word，并自动重排标题编号、生成目录、按新版 VI 统一。</p>
+   <p><button id="mSplit">把一份 Word 标书拆成模块</button> <button id="mSplitLib" class="ghost">从模板库选一份来拆</button> <button id="mFree" class="ghost">贴一段文字让 AI 改</button></p>
+   <p class="muted">拼装在项目里做：打开项目 →“② 格式与内容检查”→“从模块库拼装”。模块存放在模板库的“模块库”文件夹里，每个模块都是一份独立的 Word 文件，顶部的搜索框能搜到里面的文字。</p></section>
+  ${modSets.length?`<section><p><label class="row">在模块里找<input id="mq" value="${h(modFilter)}" size="30" placeholder="标题或内容里的字"></label></p></section>`:'<section><p class="muted">模块库还是空的。先拆一份现成的标书进来。</p></section>'}
+  ${modSets.map(s=>`<section><h2>${h(s.set)}</h2><p class="muted">来自 ${h(s.source)} · ${h(s.by)} ${h(s.time)} 拆分 · ${s.modules.filter(m=>m.level).length} 个模块</p>
+    <table class="modtable"><tr><th>模块（点开看内容、改文字）</th><th style="width:170px">内容</th><th>开头</th><th style="width:60px"></th></tr>${s.modules.filter(m=>m.level).map(m=>row(s,m)).join('')}</table></section>`).join('')}`;
+  $('mSplit').onclick=guard(async()=>{const [f]=await pickFile('.docx');if(f)await splitToModules(f);});
+  $('mSplitLib').onclick=guard(async()=>{const f=await chooseFromLib('模板库',/\.docx$/i);if(f)await splitToModules(f);});
+  $('mFree').onclick=()=>polishDialog('');
+  const filter=()=>{const q=modFilter.toLowerCase().split(/\s+/).filter(Boolean);document.querySelectorAll('.modtable tr[data-k]').forEach(tr=>tr.hidden=!q.every(w=>tr.dataset.k.includes(w)));};
+  if($('mq')){$('mq').oninput=()=>{modFilter=$('mq').value.trim();filter();};filter();}
+  $('main').onclick=guard(async e=>{const d=e.target.dataset;if(d.file)await openModule(d.set,d.file,d.title);});
+}
+async function openModule(set,file,title){
+  const r=await api('GET','/api/module',{set,file});
+  const d=dialog(`<h2>${h(title)}</h2><p class="muted">${h(set)} · 改这里会改模块本身，以后所有用到它的标书都会跟着变；改之前的版本会留一份备份，谁改了什么也有记录。只想改某一份标书，请在项目里“找一段文字来改”。</p>
+   <div style="max-height:56vh;overflow:auto">${r.paragraphs.map((x,n)=>`<div class="para"><div>${x.in_table?'<span class="tag">表格</span> ':''}${/^heading/i.test(x.style)?'<b>'+h(x.text)+'</b>':h(x.text)}</div><button class="ghost" data-n="${n}">改</button></div>`).join('')}
+   ${r.more?`<p class="muted">还有 ${r.more} 段没有显示。</p>`:''}</div><form method="dialog"><p><button>关闭</button></p></form>`);
+  d.classList.add('wide');
+  d.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{const x=r.paragraphs[b.dataset.n];
+    polishDialog(x.text,async(v,from)=>{await api('POST','/api/module/rewrite',null,{set,file,i:x.i,old:x.text,new:v,ai:from});notice('已写回模块');modSets=null;openModule(set,file,title);},()=>openModule(set,file,title));});
+}
+
+// ---------- 项目里：拼装、找段落、读标 ----------
+async function assembleDialog(){
+  const sets=(await api('GET','/api/modules')).sets;
+  if(!sets.length)return notice('模块库还是空的。请先到“模块库”页把一份现成的标书拆成模块。',true);
+  const p=project,rows=[];
+  sets.forEach((s,n)=>s.modules.filter(m=>m.level).forEach(m=>rows.push({set:s.set,file:m.file,level:m.level,title:m.title,info:`${m.chars} 字${m.tables?' · '+m.tables+' 表':''}${m.images?' · '+m.images+' 图':''}`,on:n===0})));
+  const end=i=>{let j=i+1;while(j<rows.length&&rows[j].level>rows[i].level&&rows[j].set===rows[i].set)j++;return j;};
+  const d=dialog(`<h2>从模块库拼装：${h(p.title)}</h2>
+   <p class="muted">勾选要用的模块，用 ↑ ↓ 调整章节顺序（整章连同下面的小节一起移动）。拼好后标题编号、章号、目录会按新顺序重排，全文按新版 VI 统一，并自动做一遍全部检查。</p>
+   <div class="mods" id="aRows"></div>
+   <label style="display:flex">把旧客户名换成新的（一行一个，写成“旧名=新名”；全称、简称各写一行）<textarea id="aRename" rows="3" placeholder="某某银行股份有限公司=${h((p.customer||'').split(/[、,，;；\n]/)[0])}"></textarea></label>
+   <p><label>文件名称<select id="aDoc"><option>投标文件</option><option>应征文件</option><option>响应文件</option><option>报价文件</option></select></label><label>项目编号<input id="aNo" size="18"></label>
+   <label>称谓<select id="aParty"><option>投标人</option><option>应征人</option><option>供应商</option><option>响应人</option></select></label><label>封面日期<input id="aDate" size="16" placeholder="2026 年 12 月 31 日"></label>
+   <label>正本 / 副本<select id="aCopy"><option>正本</option><option>副本</option></select></label></p>
+   <p><button id="aGo" type="button">拼装成 Word 稿</button> <button type="button" class="ghost" id="aClose">取消</button> <span id="aCount" class="muted"></span></p>`);
+  d.classList.add('wide');
+  const draw=()=>{let last='';$('aRows').innerHTML=rows.map((r,i)=>`${r.set!==last?`<div class="set">${h(last=r.set)}</div>`:''}<div class="m l${r.level} ${r.on?'':'off'}" style="padding-left:${10+(r.level-1)*18}px">
+     <input type="checkbox" data-on="${i}" ${r.on?'checked':''} aria-label="选用 ${h(r.title)}"><span class="t">${h(r.title)}</span><span class="muted">${r.info}</span>
+     ${r.level<=3?`<button class="ghost" data-mv="${i}" data-dir="-1" title="上移">↑</button><button class="ghost" data-mv="${i}" data-dir="1" title="下移">↓</button>`:''}</div>`).join('');
+    $('aCount').textContent='已选 '+rows.filter(r=>r.on).length+' 个模块';};
+  draw();
+  $('aRows').onclick=e=>{const t=e.target.dataset;
+    if(t.on!==undefined){const i=+t.on,v=e.target.checked;for(let j=i;j<end(i);j++)rows[j].on=v;draw();}
+    else if(t.mv!==undefined){const i=+t.mv,L=rows[i].level;let a,b,c;
+      if(t.dir==='-1'){let j=i-1;while(j>=0&&rows[j].level>L)j--;if(j<0||rows[j].level<L||rows[j].set!==rows[i].set)return;a=j;b=i;c=end(i);}
+      else{const j=end(i);if(j>=rows.length||rows[j].level<L||rows[j].set!==rows[i].set)return;a=i;b=j;c=end(j);}
+      rows.splice(a,c-a,...rows.slice(b,c),...rows.slice(a,b));draw();}};
+  $('aClose').onclick=()=>d.close();
+  $('aGo').onclick=guard(async()=>{
+    const rename=$('aRename').value.split('\n').map(l=>l.split(/[=＝]/).map(x=>x.trim())).filter(x=>x.length===2&&x[0]&&x[1]);
+    const body={modules:rows.filter(r=>r.on).map(r=>({set:r.set,file:r.file})),rename,doc_name:$('aDoc').value,project_no:$('aNo').value,party:$('aParty').value,date:$('aDate').value,copy:$('aCopy').value};
+    if(!body.modules.length)return notice('请至少勾选一个模块',true);
+    $('aGo').disabled=true;notice('正在拼装并检查，大标书需要十几秒 …');
+    try{const r=await api('POST','/api/project/assemble',{id:p.id,seq:p.seq},body);notice('');d.close();project=r.project;showProject();showReport(r);}finally{if($('aGo'))$('aGo').disabled=false;}});
+}
+function findParaDialog(q){
+  const d=dialog(`<h2>在当前 Word 稿里找一段文字来改</h2>
+   <form id="fpForm"><p><label class="row">这段文字里有的字<input id="fpQ" value="${h(q||'')}" size="34" placeholder="如：质保期（至少两个字，空格隔开多个词）" required minlength="2"></label> <button>找</button></p></form>
+   <div id="fpOut" style="max-height:52vh;overflow:auto"></div>
+   <p class="muted">采用后会另存一份新稿（旧稿保留），并自动重做格式和内容检查；稿次加一，后面的 PDF、复核要按新稿重做。</p>
+   <form method="dialog"><p><button class="ghost">关闭</button></p></form>`);
+  d.classList.add('wide');
+  const run=guard(async()=>{const word=$('fpQ').value.trim();$('fpOut').innerHTML='<p class="muted">正在找 …</p>';
+    let r;try{r=await api('GET','/api/project/paras',{id:project.id,q:word});}catch(e){$('fpOut').innerHTML='';throw e;}
+    $('fpOut').innerHTML=r.paragraphs.length?r.paragraphs.map((x,n)=>`<div class="para"><div>${x.in_table?'<span class="tag">表格</span> ':''}${mark(x.text,word)}</div><button class="ghost" data-n="${n}">改</button></div>`).join('')+(r.more?'<p class="muted">结果超过 60 段，只显示前 60 段。请多写几个字缩小范围。</p>':''):'<p class="muted">没有找到含这些字的段落。</p>';
+    $('fpOut').querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{const x=r.paragraphs[b.dataset.n];
+      polishDialog(x.text,async v=>{notice('正在写回并重新检查 …');const res=await api('POST','/api/project/rewrite',{id:project.id,seq:project.seq},{i:x.i,old:x.text,new:v});project=res.project;showProject();notice('已改好，新稿已重新检查');},()=>findParaDialog(word));});});
+  $('fpForm').onsubmit=e=>{e.preventDefault();run();};
+  if(q)run();
+}
+function tenderDialog(){
+  const p=project,d=dialog(`<h2>让 AI 读招标文件，列出要交的材料</h2>
+   <p class="muted">AI 列的是候选：每一条都带着招标文件里的原话，程序已核对这句原话确实在文件里。请对照原文勾选、补漏。${aiHint()}</p>
+   <p><button id="tFile" type="button" ${state.ai.length?'':'disabled'}>选择招标文件（Word 或文本）</button> <span class="muted">PDF 或扫描件请把文字复制出来贴在下面</span></p>
+   <textarea id="tText" rows="5" placeholder="或者把招标文件的文字贴在这里"></textarea>
+   <p><button id="tGo" type="button" class="ghost" ${state.ai.length?'':'disabled'}>读贴进来的文字</button></p><div id="tOut"></div>
+   <form method="dialog"><p><button class="ghost">关闭</button></p></form>`);
+  d.classList.add('wide');
+  const show=r=>{$('tOut').innerHTML=r.items.length?`<p class="muted">由 ${h(r.provider+' '+r.model)} 读出 ${r.items.length} 项，用时 ${r.seconds} 秒。</p>
+    <div style="max-height:40vh;overflow:auto"><table><tr><th style="width:36px"></th><th>材料</th><th>招标文件原话</th><th style="width:60px">介质</th></tr>${r.items.map((x,n)=>`<tr><td><input type="checkbox" data-t="${n}" checked></td><td>${h(x.title)}</td><td class="muted">${h(x.source)}</td><td>${x.channel}</td></tr>`).join('')}</table></div>
+    <p style="margin-top:10px"><label>负责人<input id="tOwner" size="8"></label><label>内部截止<input type="date" id="tDue" max="${p.deadline}"></label> <button id="tAdd" type="button" style="margin-top:20px">把勾选的加入必交件清单</button></p>`:'<p class="muted">AI 没有读出能在原文里核对上的条目。请人工登记。</p>';
+    if($('tAdd'))$('tAdd').onclick=guard(async()=>{const owner=$('tOwner').value.trim(),due=$('tDue').value;if(!owner||!due)return notice('请填负责人和内部截止日期',true);
+      const chosen=r.items.filter((x,n)=>$('tOut').querySelector(`[data-t="${n}"]`).checked);let ok=0;const skipped=[];
+      for(const x of chosen){try{project=await api('POST','/api/project/act',{id:project.id,seq:project.seq,action:'add_item',title:x.title,source:x.source,owner,due,channel:x.channel});ok++;}catch(e){if(e.code!==422)throw e;skipped.push(e.message);}}
+      d.close();showProject();notice(`已加入 ${ok} 项`+(skipped.length?'；跳过：'+skipped.join('；'):''),skipped.length>0);});};
+  const run=fn=>guard(async()=>{$('tOut').innerHTML='<p class="muted">AI 正在读，长文件可能要一两分钟 …</p>';try{show(await fn());}catch(e){$('tOut').innerHTML='';throw e;}});
+  $('tFile').onclick=guard(async()=>{const [f]=await pickFile('.docx,.txt,.md');if(f)await run(()=>api('POST','/api/ai/read_tender',{name:f.name},f))();});
+  $('tGo').onclick=run(()=>api('POST','/api/ai/read_tender',{paste:1},{text:$('tText').value}));
 }
 async function drawCustomers(){
   const c=await api('GET','/api/customers'),box=$('custBox');if(!box)return;
@@ -354,15 +517,17 @@ function showProject(){
      <td class="act"><button data-lib="${i}">从资料库选</button><button class="ghost" data-up="${i}">上传文件</button><button class="ghost" data-req="${i}">申请资料</button><button class="ghost" data-del="${i}">移除</button></td></tr>`).join('')}</table>`:'<p class="muted">先把招标文件要求交的每一项登记进来。</p>'}
    <form id="add" style="margin-top:12px"><label>章节或交付物<input name="title" required placeholder="男西服检测报告"></label><label>条款或模板出处<input name="source" required placeholder="附件二，第 8 页"></label>
    <label>负责人<input name="owner" required size="8"></label><label>内部截止<input type="date" name="due" required max="${p.deadline}"></label>
-   <label>递交介质<select name="channel"><option>电子</option><option>纸件</option><option>样衣</option></select></label><button>添加必交件</button></form>
+   <label>递交介质<select name="channel"><option>电子</option><option>纸件</option><option>样衣</option></select></label><button>添加必交件</button> <button type="button" class="ghost" id="tender">让 AI 读招标文件，列出候选</button></form>
    <p class="muted">“申请资料”只是记一笔，收到可用文件并登记后才算到件。增删必交件或更换凭据后，本稿的格式检查、复核和签章都要重做。</p></section>
   <section><h2>② 格式与内容检查</h2>
    <p>${p.vi?`${fileLink(p.vi)} · ${p.vi.total?(p.vi.waived?`<span class="tag warn">${p.vi.total} 处偏差，已说明保留</span> <span class="muted">${h(p.vi.waived)}</span>`:`<span class="tag bad">${p.vi.total} 处不符合 VI</span>`):'<span class="tag ok">符合新版 VI</span>'}`:'<span class="muted">合卷的 Word 稿还没有做格式检查。</span>'}</p>
-   <button id="viUnify">上传 Word 稿，按新版 VI 统一</button> <button id="viCheck" class="ghost">Word 稿已排好，只做检查</button>
+   <button id="asm">从模块库拼装</button> <button id="viUnify" class="ghost">上传 Word 稿，按新版 VI 统一</button> <button id="viCheck" class="ghost">Word 稿已排好，只做检查</button>
+   ${p.vi?'<button id="paraFind" class="ghost">找一段文字来改</button>':''}
    ${p.vi&&p.vi.total&&!p.vi.waived?'<button id="viWaive" class="ghost">偏差是招标方要求的，说明后保留</button>':''}
-   <p class="muted">统一后下载新文件，在 Word 里更新目录、检查分页，再导出 PDF 登记到下一步。</p>
-   ${p.vi?`<h3>报价和客户名</h3>${contentHtml(ct,p.vi.content_ok)}
-     ${ct&&ct.total&&!p.vi.content_ok?'<p><button id="ctOk">我已逐条核对，写下结论</button> <span class="muted">改了 Word 稿的话，重新上传检查即可，不用点这个。</span></p>':''}`:''}</section>
+   <p class="muted"><b>导出总检：</b>每一份进入项目的 Word 稿（拼装的、上传的、改过段落的）都会自动从头做一遍——新版 VI 格式、标题编号、目录、图片、报价算术、金额大小写、别的客户名。有一项没过就不能签章。下载上面的文件，在 Word 里更新目录、看一遍分页，再导出 PDF 登记到下一步。</p>
+   ${p.vi?`<h3>内容检查：报价、客户名、结构、前后一致</h3>${contentHtml(ct,p.vi.content_ok)}
+     <p>${ct?`<button id="aiCheck" class="ghost" ${state.ai.length?'':'disabled'}>${ct.ai?'让 AI 重新通读全文':'让 AI 通读全文，查前后说法不一致'}</button> <span class="muted">${ct.ai?`AI 已通读（${h(ct.ai_by.by)} ${h(ct.ai_by.time.slice(5,16))}，${h(ct.ai_by.model)}），${ct.ai.length?'发现 '+ct.ai.length+' 处':'没有发现前后不一致'}。`:'整份标书的文字会发给 AI，大标书要几分钟。'+aiHint()}</span>`:''}
+     ${ct&&ct.total&&!p.vi.content_ok?'<button id="ctOk">我已逐条核对，写下结论</button> <span class="muted">改了 Word 稿的话会自动重新检查，不用点这个。</span>':''}</p>`:''}</section>
   <section><h2>③ 合卷与复核</h2>
    <p>${p.draft?`合卷文件 ${fileLink(p.draft)}（${h(p.draft.by)} 登记）`:'尚未登记合卷 PDF'} ｜ 人工检查 ${p.checked?h(p.checked):'未做'} ｜ 复核人 ${h(p.reviewers.join('、'))||'待复核'}</p>
    <button id="draft">登记合卷 PDF</button> <button id="check" ${!p.draft||p.checked?'disabled':''}>我已人工检查通过</button> <button id="review" ${!p.checked?'disabled':''}>我来复核：通过</button>
@@ -385,6 +550,11 @@ function showProject(){
     else if(d.del&&confirm('移除此项并让本稿重新核验？'))await act('remove_item',{index:d.del});
   });
   $('viUnify').onclick=()=>{viProject=true;tab='vi';render();};
+  $('asm').onclick=guard(assembleDialog);$('tender').onclick=tenderDialog;
+  if($('paraFind'))$('paraFind').onclick=()=>findParaDialog('');
+  if($('aiCheck'))$('aiCheck').onclick=guard(async()=>{if(!confirm('整份 Word 稿的文字会发给 AI 服务通读一遍，大标书要几分钟，并按用量计费。继续吗？'))return;
+    $('aiCheck').disabled=true;notice('AI 正在通读全文，请不要关闭页面 …');
+    try{const r=await api('POST','/api/project/ai_check',{id:p.id});project=r.project;showProject();notice(r.found?`AI 发现 ${r.found} 处前后不一致，请逐条核对`:'AI 通读完毕，没有发现前后不一致');}finally{if($('aiCheck'))$('aiCheck').disabled=false;}});
   $('viCheck').onclick=guard(async()=>{const [f]=await pickFile('.docx');if(!f)return;notice('正在检查 '+f.name+' …');
     const r=await api('POST','/api/vi/unify',{id:p.id,seq:p.seq,mode:'check',name:f.name},f);project=r.project;showProject();showReport(r);});
   $('setCustomer').onclick=guard(async()=>{const v=(prompt('招标方（客户）名称。全称、简称用顿号隔开。\n修改后本稿要重新上传检查。',p.customer||'')||'').trim();if(v&&v!==p.customer)await act('set_customer',{customer:v});});
@@ -404,12 +574,13 @@ function showProject(){
 let viSource=null,viProject=false;
 function contentHtml(c,ok){
   if(!c)return '<p><span class="tag bad">未检查</span> <span class="muted">这份稿是旧版本登记的，请重新上传 Word 稿。</span></p>';
-  const st=c.stats,all=c.price.concat(c.names);
+  const st=c.stats,all=c.price.concat(c.names,c.structure||[],c.ai||[]);
   return `<p>${c.total?(ok?`<span class="tag warn">${c.total} 处疑点，已核对</span> <span class="muted">${h(ok.by)}：${h(ok.note)}</span>`:`<span class="tag bad">${c.total} 处疑点待核对</span>`):'<span class="tag ok">没有发现疑点</span>'}
     <span class="muted">查了 ${st.tables} 张报价表的 ${st.rows} 行算术和 ${st.totals} 个合计${st.tax?'、'+st.tax+' 行含税与不含税单价':''}${st.tax_amount?'、'+st.tax_amount+' 行税额':''}、${st.upper} 处金额大小写${st.upper_alone?'（另有 '+st.upper_alone+' 处大写金额旁边没有小写，无法比对）':''}；对照了 ${c.known} 个别的客户名称。</span></p>
    ${!st.tables&&!st.upper?'<p class="muted">没有找到能自动核算的报价表（需要表头同时有“数量”“单价”和“金额/小计/合价”三列；含税、不含税两列单价也可以）。报价请人工核对。</p>':''}
    ${!c.known?'<p class="muted">客户名单是空的，也没有别的项目，所以查不出残留的客户名。请到“设置”页填写客户名单。</p>':''}
    ${all.length?`<table><tr><th style="width:170px">疑点</th><th style="width:220px">位置</th><th>内容</th></tr>${all.map(x=>`<tr><td>${h(x.kind)}</td><td>${h(x.where)}</td><td>${h(x.text)}</td></tr>`).join('')}</table>`:''}
+   ${(c.info||[]).map(x=>`<p class="muted">提醒 · ${h(x.kind)}（${h(x.where)}）：${h(x.text)}</p>`).join('')}
    ${c.other_orgs.length?`<details><summary class="muted">文中出现的其他单位名称（${c.other_orgs.length} 个，供参考，不算疑点）</summary><p class="muted">${c.other_orgs.map(o=>h(o.name)+' ×'+o.count).join('　')}</p></details>`:''}`;
 }
 function showReport(r){
@@ -419,7 +590,9 @@ function showReport(r){
      <p class="muted">共处理 ${r.paragraphs} 个段落、${r.data_tables} 个数据表、${r.layout_tables} 个排版表、${r.sections} 个分节；文字与表格结构核对一致。</p>`:''}
    ${c.items.length?`<table><tr><th>问题</th><th style="width:60px">处数</th><th>例子</th></tr>${c.items.map(i=>`<tr><td>${h(i.label)}</td><td>${i.count}</td><td class="muted">${h(i.examples.join('、'))}</td></tr>`).join('')}</table>`:''}
    ${(r.notes||[]).map(n=>`<p>• ${h(n)}</p>`).join('')}
-   ${r.content?'<h3>报价和客户名</h3>'+contentHtml(r.content):''}
+   ${r.modules?`<p>用了 ${r.modules} 个模块，${r.headings} 个标题已重新编号，${r.images} 张图片。${Object.entries(r.renamed||{}).filter(([,n])=>n).map(([k,n])=>`“${h(k)}”替换了 ${n} 处`).join('，')}</p>
+     <details><summary class="muted">新的章节顺序</summary>${r.outline.map(o=>`<div style="padding-left:${(o.level-1)*18}px">${h(o.title)}</div>`).join('')}</details>`:''}
+   ${r.content?'<h3>内容检查</h3>'+contentHtml(r.content):''}
    <form method="dialog"><p><button>知道了</button></p></form>`);
 }
 function showVi(){

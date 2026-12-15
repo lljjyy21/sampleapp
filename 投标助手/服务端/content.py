@@ -359,13 +359,17 @@ def check_names(texts, customer, others, company, out):
             continue
         for m in sorted(mine, key=len, reverse=True):   # 本次客户和本公司的名字先遮掉，免得被别的名字的片段误中
             t = t.replace(m, '□' * len(m))
-        for n in known:
-            for m in re.finditer(re.escape(n), t):
+        u = t
+        for n in sorted(known, key=len, reverse=True):   # 长的先找，找到后遮掉：全称里含的简称不再重复报
+            if n not in u:
+                continue
+            for m in re.finditer(re.escape(n), u):
                 h = hits.setdefault(n, {'count': 0, 'case': 0, 'at': [], 'where': where})
                 h['count'] += 1
                 h['case'] += bool(CASE_WORDS.search(where + t))
                 if len(h['at']) < 3:
                     h['at'].append('%s：…%s…' % (where, t[max(0, m.start() - 12):m.end() + 12].replace('□', '＊')))
+            u = u.replace(n, '\x00' * len(n))
         for m in ORG.finditer(t):
             name = m.group(0)
             cut = max(name.rfind(c, 0, len(name) - 2) for c in STOP)
