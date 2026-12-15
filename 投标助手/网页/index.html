@@ -5,59 +5,62 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>投标助手</title>
 <style>
-:root{--gold:#A9865D;--ink:#333235;--gray:#53565A;--light:#B5B5B2;--line:#D9D9D6;--head:#E9DECF;--label:#F5F1EB;--zebra:#FAF8F4;--ok:#2f6b4a;--bad:#a4372a;--warn:#8a5a00}
+:root{--gold:#A9865D;--ink:#333235;--gray:#53565A;--light:#B5B5B2;--line:#D9D9D6;--head:#E9DECF;--label:#F5F1EB;--zebra:#FAF8F4;--strong:#C9AE89}
 *{box-sizing:border-box}
-body{margin:0;font:15px/1.6 "Source Han Sans CN","思源黑体 CN","Microsoft YaHei","PingFang SC",sans-serif;color:var(--ink);background:var(--zebra)}
+body{margin:0;font:15px/1.7 "Source Han Sans CN","思源黑体 CN","Source Han Sans SC","思源黑体","Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;color:var(--ink);background:var(--zebra)}
 header{background:#fff;border-bottom:2px solid var(--gold);position:sticky;top:0;z-index:5}
 .bar{max-width:1180px;margin:auto;padding:10px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-.brand{font-weight:700;letter-spacing:.2em;white-space:nowrap}.brand b{color:var(--gold)}
+.brand{font-weight:700;letter-spacing:.12em;white-space:nowrap}.brand b{color:var(--gold);font-weight:700}.brand i{font-style:normal;color:var(--light);margin:0 .5em}
 nav{display:flex;gap:2px;flex-wrap:wrap;flex:1}
-nav button{background:none;border:0;color:var(--gray);padding:6px 12px;border-radius:4px;font:inherit;cursor:pointer}
-nav button.on{background:var(--ink);color:#fff}
+nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--gray);padding:6px 12px;border-radius:0;font:inherit;cursor:pointer}
+nav button:hover{color:var(--ink);background:var(--label)}nav button.on{color:var(--ink);font-weight:700;border-bottom-color:var(--gold);background:none}
 #gs input{border-color:var(--gold)}mark{background:var(--head);color:inherit;padding:0 1px}
 .hit{padding:10px 0;border-bottom:1px solid var(--line);display:flex;gap:12px}.hit img{width:96px;height:72px;object-fit:cover;border:1px solid var(--line);cursor:zoom-in;flex:none}
 .hit .body{flex:1;min-width:0}.hit .snip{color:var(--gray);font-size:13px;margin:2px 0;overflow-wrap:anywhere}.drive{margin:0 8px 8px 0}
 .me{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--gray)}.me input{width:92px}
 main{max-width:1180px;margin:auto;padding:20px}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 10px}h3{font-size:15px;margin:14px 0 6px}
-section{background:#fff;border:1px solid var(--line);border-top:2px solid var(--gold);border-radius:4px;padding:16px 20px;margin:0 0 16px}
-input,select,button,textarea{font:inherit;color:inherit;padding:6px 10px;border:1px solid var(--light);border-radius:4px;background:#fff;max-width:100%}
+a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--gold);text-decoration-thickness:2px;text-underline-offset:3px}a:hover{color:var(--gold)}
+h1{font-size:24px;margin:0 0 6px;font-weight:700}h2{font-size:17px;margin:0 0 12px;font-weight:700;padding-left:10px;border-left:4px solid var(--gold);line-height:1.3}h3{font-size:15px;margin:16px 0 6px;font-weight:700}h3::before{content:"■";color:var(--gold);font-size:10px;margin-right:6px;vertical-align:2px}
+section{background:#fff;border:1px solid var(--line);border-top:2px solid var(--gold);border-radius:0;padding:18px 22px;margin:0 0 16px}
+input,select,button,textarea{font:inherit;color:inherit;padding:6px 10px;border:1px solid var(--light);border-radius:2px;background:#fff;max-width:100%}
 input:focus,select:focus,button:focus{outline:2px solid var(--gold);outline-offset:1px}
-button{background:var(--ink);color:#fff;border-color:var(--ink);cursor:pointer;white-space:nowrap}
+button{background:var(--ink);color:#fff;border-color:var(--ink);cursor:pointer;white-space:nowrap}button:hover:not(:disabled){background:var(--gray)}button.ghost:hover:not(:disabled){background:var(--label)}nav button:hover:not(:disabled),button.link:hover:not(:disabled),.crumbs button:hover:not(:disabled){background:none}
 button.ghost{background:#fff;color:var(--ink)}button.link{background:none;border:0;color:var(--gold);padding:0 4px;text-decoration:underline}
 button:disabled{background:var(--light);border-color:var(--light);color:#fff;cursor:not-allowed}
 label{display:inline-flex;flex-direction:column;font-size:13px;color:var(--gray);margin:0 10px 10px 0;vertical-align:top}
 label.row{flex-direction:row;gap:6px;align-items:center}
 table{border-collapse:collapse;width:100%;border-top:2px solid var(--gold);border-bottom:2px solid var(--ink)}
-th{background:var(--head);text-align:left;font-weight:700}th,td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+th{background:var(--head);text-align:left;font-weight:700}tbody tr:nth-child(even) td{background:var(--zebra)}th,td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
 td.act{white-space:nowrap;text-align:right}td.act button{padding:3px 8px;font-size:13px;margin-left:4px}
-.muted{color:var(--gray);font-size:13px}.path{font-family:Consolas,monospace;background:var(--label);padding:2px 6px;border-radius:3px;overflow-wrap:anywhere}
-.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid var(--light);color:var(--gray);white-space:nowrap}
-.tag.ok{background:var(--ok);border-color:var(--ok);color:#fff}.tag.bad{background:var(--bad);border-color:var(--bad);color:#fff}.tag.warn{border-color:var(--warn);color:var(--warn)}
-ul.reasons{margin:6px 0;padding-left:20px}ul.reasons li{color:var(--bad)}
-.okline{color:var(--ok);font-weight:700}
+.muted{color:var(--gray);font-size:13px}.path{background:var(--label);padding:2px 6px;border-radius:0;border-left:2px solid var(--strong);overflow-wrap:anywhere}
+.tag{display:inline-block;padding:1px 8px;border-radius:2px;font-size:12px;border:1px solid var(--light);color:var(--gray);white-space:nowrap}
+.tag.ok{background:var(--head);border-color:var(--gold);color:var(--ink)}.tag.ok::before{content:"✓ "}.tag.bad{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:700}.tag.warn{border-color:var(--gold);color:var(--ink);background:#fff}
+ul.reasons{margin:6px 0;padding:8px 12px 8px 30px;background:var(--label);border-left:4px solid var(--ink)}ul.reasons li{color:var(--ink);font-weight:700}
+.okline{color:var(--ink);font-weight:700;background:var(--head);border-left:4px solid var(--gold);padding:6px 12px;display:inline-block}
 .crumbs button{background:none;border:0;color:var(--gold);padding:0 2px;text-decoration:underline}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
-.card{border:1px solid var(--line);border-radius:4px;background:#fff;overflow:hidden;font-size:13px}
+.card{border:1px solid var(--line);border-radius:0;background:#fff;overflow:hidden;font-size:13px}
 .card img{width:100%;height:120px;object-fit:cover;display:block;background:var(--label);cursor:zoom-in}.card div{padding:6px 8px;overflow-wrap:anywhere}
 .folder{display:flex;align-items:center;justify-content:center;height:120px;background:var(--label);font-size:15px;cursor:pointer;color:var(--gray)}
-.sw{display:inline-block;width:22px;height:22px;border:1px solid var(--line);border-radius:3px;vertical-align:middle;margin-right:6px}
-#notice{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 18px;border-radius:4px;max-width:90vw;white-space:pre-line;z-index:20}
-#notice.err{background:var(--bad)}#notice:empty{display:none}
-dialog{border:1px solid var(--line);border-top:3px solid var(--gold);border-radius:4px;padding:18px 22px;width:min(760px,94vw);max-height:86vh}
+.sw{display:inline-block;width:22px;height:22px;border:1px solid var(--line);border-radius:0;vertical-align:middle;margin-right:6px}
+#notice{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 18px;border-radius:0;border-left:4px solid var(--gold);max-width:90vw;white-space:pre-line;z-index:20}
+#notice.err{border-left-color:#fff;font-weight:700}#notice.err::before{content:"提示：";color:var(--strong)}#notice:empty{display:none}
+dialog{border:1px solid var(--line);border-top:3px solid var(--gold);border-radius:0;padding:18px 22px;width:min(760px,94vw);max-height:86vh}
 dialog::backdrop{background:rgba(51,50,53,.45)}
-.steps{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}.steps span{font-size:12px;padding:2px 10px;border-radius:10px;border:1px solid var(--light);color:var(--gray)}.steps span.done{background:var(--ok);border-color:var(--ok);color:#fff}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}.steps span{font-size:12px;padding:2px 10px;border-radius:0;border:1px solid var(--light);color:var(--gray)}.steps span.done{background:var(--gold);border-color:var(--gold);color:#fff;font-weight:700}
+footer{max-width:1180px;margin:8px auto 28px;padding:10px 20px 0;border-top:1px solid var(--gold);color:var(--gray);font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}footer b{color:var(--gold);letter-spacing:.1em}
 @media(max-width:700px){td.act{white-space:normal}}
 </style>
 </head>
 <body>
 <header><div class="bar">
-  <div class="brand"><b>▍</b>PROGEN 投标助手</div>
+  <div class="brand"><b>▍</b>PROGEN<i>｜</i>投标助手</div>
   <nav id="nav"></nav>
   <form id="gs" role="search"><input id="gq" type="search" placeholder="搜模板、图片、文字…" aria-label="全局搜索" size="16"></form>
   <div class="me"><span id="meText">我是</span><input id="who" placeholder="你的姓名" aria-label="你的姓名"><input id="key" type="password" placeholder="编辑口令" aria-label="编辑口令" hidden><button id="loginBtn" hidden>手机号登录</button><button id="logoutBtn" class="ghost" hidden>退出</button></div>
 </div></header>
 <main id="main"></main>
+<footer><span><b>精于事，益于人</b>　BETTER FOR MORE</span><span id="footCo">宁波培罗成集团有限公司</span></footer>
 <dialog id="dlg"></dialog>
 <div id="notice" role="status"></div>
 <script>
@@ -126,6 +129,7 @@ function showLogin(){
 }
 function render(){
   clearInterval(timer);
+  if(state&&state.company)$('footCo').textContent=state.company;
   $('main').onclick=null;
   drawMe();
   $('nav').innerHTML=TABS.map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'on':''}" ${!state.configured&&k!=='settings'?'disabled':''}>${n}</button>`).join('');
@@ -177,7 +181,7 @@ async function showSettings(){
   $('main').innerHTML=`
   ${state.broken?`<section><h1>有的库连不上</h1><p>下面标着“连不上”的文件夹现在打不开（移动硬盘没插、NAS 没开机或网络断了）。接好以后刷新本页即可恢复，不需要重新设置。如果确实换了位置，请在主机上改成新位置后保存。</p></section>`:first?`<section><h1>首次安装：先定好三个库放在哪里</h1><p>资料库、模板库、图片库都是<b>主机上的普通文件夹</b>。填好位置后程序会自动建好文件夹和分类，并在模板库里放一份新版 VI 标准模板。
    可以填本机硬盘（如 <span class="path">D:\\投标助手数据\\资料库</span>），也可以填公司 NAS 或共享盘（如 <span class="path">\\\\NAS\\投标\\资料库</span>）。</p>
-   ${state.is_host?'':'<p class="okline" style="color:var(--bad)">这台电脑不是主机。库的位置只能在运行投标助手的那台电脑上设置。</p>'}</section>`:''}
+   ${state.is_host?'':'<p class="okline" style="background:var(--label);border-left-color:var(--ink)">这台电脑不是主机。库的位置只能在运行投标助手的那台电脑上设置。</p>'}</section>`:''}
   ${(first||state.is_host)&&state.drives.length?`<section><h2>选一个盘，自动排好四个库</h2>
    <p>${state.drives.map((d,i)=>`<button type="button" class="ghost drive" data-drive="${i}">${h(d.path)}　剩余 ${gb(d.free)} / 共 ${gb(d.total)}${d.free<21474836480?' <span class="tag warn">空间偏小</span>':''}</button>`).join('')}</p>
    <p class="muted">点一个盘，下面四个位置会填成“盘:\\投标助手数据\\资料库”这样的固定结构，还可以再逐个改。图片和带大量扫描件的标书很占地方，建议放在剩余空间 100 GB 以上的盘；放在系统盘以外更安全。NAS 或共享盘请直接在下面填 \\\\NAS\\… 这样的地址。</p></section>`:''}
