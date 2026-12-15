@@ -9,6 +9,10 @@ if "%~1"=="" (
   pause
   exit /b
 )
+if exist "%~dp0runtime\python.exe" (
+  "%~dp0runtime\python.exe" "%~dp0vi_tool.py" %*
+  goto end
+)
 where py >nul 2>nul
 if %errorlevel%==0 (
   py -3 vi_tool.py %*

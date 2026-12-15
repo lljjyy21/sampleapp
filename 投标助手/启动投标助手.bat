@@ -2,6 +2,12 @@
 chcp 65001 >nul
 title PROGEN Bid Assistant
 cd /d "%~dp0"
+rem 安装包装的版本自带 Python（runtime 文件夹），设置保存在 ProgramData 下，升级和重装不会丢
+if exist "%~dp0runtime\python.exe" (
+  if not exist "%ProgramData%\ProgenBid" mkdir "%ProgramData%\ProgenBid"
+  "%~dp0runtime\python.exe" "%~dp0start.py" --config "%ProgramData%\ProgenBid\config.json" %*
+  goto end
+)
 where py >nul 2>nul
 if %errorlevel%==0 (
   py -3 start.py %*
