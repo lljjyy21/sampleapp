@@ -198,6 +198,7 @@ async function showSettings(){
   <section><h2>其他电脑怎么用</h2>
    <p>同一局域网内的电脑不用安装任何东西，用 Chrome 或 Edge 打开：${lan}。打开后在右上角填自己的姓名，即可查看和登记，所有人看到的是同一份数据。</p>
    <p class="muted">打不开时：确认主机上的投标助手窗口还开着；Windows 防火墙首次弹窗要点“允许访问”（专用网络）。三个库是普通文件夹，也可以在主机上右键“共享”，让同事在资源管理器里直接成批复制文件。</p></section>
+  ${state.configured&&!(state.login.on&&!state.login.me)?'<section id="custBox"><h2>客户名单</h2><p class="muted">正在读取 …</p></section>':''}
   ${state.configured&&state.is_host?'<section id="loginAdmin"><h2>登录与人员名单</h2><p class="muted">正在读取 …</p></section>':state.configured?`<section><h2>登录</h2><p>${state.login.on?'已开启手机号登录：只有名单里的人登录后才能修改，其他人只能查看。':'未开启登录，姓名由各人自己填写。'}<span class="muted"> 人员名单和登录设置只能在主机上调整。</span></p></section>`:''}
   <section><h2>当前生效的 VI：${h(viSpec.name)}</h2>
    <p>字体：<b>${h(viSpec.font)}</b>。<span class="muted">${h(viSpec.font_note)}</span></p>
@@ -211,7 +212,16 @@ async function showSettings(){
   form.onsubmit=guard(async e=>{e.preventDefault();const f=new FormData(form);
     await api('POST','/api/setup',null,{dirs:Object.fromEntries(Object.keys(state.dirs).map(k=>[k,f.get(k)])),company:f.get('company'),edit_key:f.get('edit_key')});
     state=await api('GET','/api/state');notice('已保存');if(first)tab='projects';render();});
+  if($('custBox'))drawCustomers().catch(e=>notice(e.message,true));
   if($('loginAdmin'))drawLoginAdmin().catch(e=>notice(e.message,true));
+}
+async function drawCustomers(){
+  const c=await api('GET','/api/customers'),box=$('custBox');if(!box)return;
+  box.innerHTML=`<h2>客户名单</h2>
+   <p>把以前投过标、做过方案的客户名称都写在这里（全称和简称都写，一行一个或用顿号隔开）。检查标书时，这些名字和其他项目的招标方只要出现在稿子里，就会被指出来，防止套用旧标书时漏改客户名。</p>
+   <form id="custForm"><textarea name="names" rows="6" style="width:100%" placeholder="某某银行股份有限公司\n某某银行\n某某保险">${h(c.list.join('\n'))}</textarea>
+   <p><button>保存客户名单</button> <span class="muted">现有 ${c.list.length} 个${c.from_projects.length?'；另外自动包含各项目的招标方：'+h(c.from_projects.join('、')):''}</span></p></form>`;
+  $('custForm').onsubmit=guard(async e=>{e.preventDefault();const r=await api('POST','/api/customers',null,{names:new FormData(e.target).get('names')});notice('已保存 '+r.count+' 个客户名称');await drawCustomers();});
 }
 async function drawLoginAdmin(){
   const a=await api('GET','/api/login/admin'),box=$('loginAdmin');if(!box)return;
@@ -313,7 +323,9 @@ async function showProjects(){
      <td>${p.done?'<span class="tag ok">递交完成</span>':h(p.next)+(p.left>1?` <span class="muted">等 ${p.left} 项</span>`:'')}</td>
      <td class="act"><button data-id="${p.id}">打开</button></td></tr>`).join('')}</table>`:'<p class="muted">还没有项目。</p>'}</section>
    <section><h2>新建项目</h2><form id="new"><label>项目及标段名称<input name="title" required size="36" placeholder="某某银行行服采购 · 一标段"></label>
-   <label>递交截止日期<input type="date" name="deadline" required></label><button>新建</button></form></section>`;
+   <label>招标方（客户）名称<input name="customer" required size="30" placeholder="全称、简称用顿号隔开：某某银行股份有限公司、某某银行"></label>
+   <label>递交截止日期<input type="date" name="deadline" required></label><button>新建</button></form>
+   <p class="muted">招标方名称用来查标书里有没有残留别的客户名字：别的项目的招标方和“设置”页的客户名单里的名字，出现在本项目标书里就会被指出来。</p></section>`;
   $('main').onclick=guard(async e=>{if(e.target.dataset.id)await openProject(e.target.dataset.id);});
   $('new').onsubmit=guard(async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
     const r=await api('POST','/api/project/new',null,f);await openProject(r.id);});
@@ -330,11 +342,11 @@ async function upload(action,accept,args){const [f]=await pickFile(accept);if(f)
 function showProject(){
   const p=project,pb=p.print_blockers,sb=p.submission_blockers,tagOf={已收件:'ok',等回件:'warn',待申请:'',凭据将过期:'bad'};
   const step=(n,done)=>`<span class="${done?'done':''}">${n}</span>`;
-  const viOk=p.vi&&(!p.vi.total||p.vi.waived);
+  const viOk=p.vi&&(!p.vi.total||p.vi.waived),ct=p.vi&&p.vi.content,ctOk=ct&&(!ct.total||p.vi.content_ok);
   $('main').innerHTML=`
   <section><p><button class="link" id="back">← 全部项目</button></p><h1>${h(p.title)}</h1>
-   <p class="muted">递交截止 ${p.deadline} · 第 ${p.revision} 稿 · 每 15 秒自动同步其他人的修改</p>
-   <div class="steps">${step('① 清单与收件',p.items.length&&p.item_status.every(s=>s==='已收件'))}${step('② 新版 VI 格式',viOk)}${step('③ 合卷与复核',!pb.length)}${step('④ 签章放行',!!p.released)}${step('⑤ 回执齐备',!sb.length)}</div></section>
+   <p class="muted">招标方：${p.customer?h(p.customer):'<b>未填写</b>'} <button class="link" id="setCustomer">${p.customer?'修改':'填写'}</button> · 递交截止 ${p.deadline} · 第 ${p.revision} 稿 · 每 15 秒自动同步其他人的修改</p>
+   <div class="steps">${step('① 清单与收件',p.items.length&&p.item_status.every(s=>s==='已收件'))}${step('② 格式与内容检查',viOk&&ctOk)}${step('③ 合卷与复核',!pb.length)}${step('④ 签章放行',!!p.released)}${step('⑤ 回执齐备',!sb.length)}</div></section>
   <section><h2>① 章节与必交件</h2>
    ${p.items.length?`<table><tr><th>章节或交付物</th><th>出处</th><th style="width:80px">负责人</th><th style="width:104px">内部截止</th><th style="width:56px">介质</th><th>状态与凭据</th><th></th></tr>
    ${p.items.map((it,i)=>`<tr><td>${h(it.title)}</td><td>${h(it.source)}</td><td>${h(it.owner)}</td><td>${h(it.due)}</td><td>${it.channel}</td>
@@ -344,11 +356,13 @@ function showProject(){
    <label>负责人<input name="owner" required size="8"></label><label>内部截止<input type="date" name="due" required max="${p.deadline}"></label>
    <label>递交介质<select name="channel"><option>电子</option><option>纸件</option><option>样衣</option></select></label><button>添加必交件</button></form>
    <p class="muted">“申请资料”只是记一笔，收到可用文件并登记后才算到件。增删必交件或更换凭据后，本稿的格式检查、复核和签章都要重做。</p></section>
-  <section><h2>② 新版 VI 格式</h2>
+  <section><h2>② 格式与内容检查</h2>
    <p>${p.vi?`${fileLink(p.vi)} · ${p.vi.total?(p.vi.waived?`<span class="tag warn">${p.vi.total} 处偏差，已说明保留</span> <span class="muted">${h(p.vi.waived)}</span>`:`<span class="tag bad">${p.vi.total} 处不符合 VI</span>`):'<span class="tag ok">符合新版 VI</span>'}`:'<span class="muted">合卷的 Word 稿还没有做格式检查。</span>'}</p>
    <button id="viUnify">上传 Word 稿，按新版 VI 统一</button> <button id="viCheck" class="ghost">Word 稿已排好，只做检查</button>
    ${p.vi&&p.vi.total&&!p.vi.waived?'<button id="viWaive" class="ghost">偏差是招标方要求的，说明后保留</button>':''}
-   <p class="muted">统一后下载新文件，在 Word 里更新目录、检查分页，再导出 PDF 登记到下一步。</p></section>
+   <p class="muted">统一后下载新文件，在 Word 里更新目录、检查分页，再导出 PDF 登记到下一步。</p>
+   ${p.vi?`<h3>报价和客户名</h3>${contentHtml(ct,p.vi.content_ok)}
+     ${ct&&ct.total&&!p.vi.content_ok?'<p><button id="ctOk">我已逐条核对，写下结论</button> <span class="muted">改了 Word 稿的话，重新上传检查即可，不用点这个。</span></p>':''}`:''}</section>
   <section><h2>③ 合卷与复核</h2>
    <p>${p.draft?`合卷文件 ${fileLink(p.draft)}（${h(p.draft.by)} 登记）`:'尚未登记合卷 PDF'} ｜ 人工检查 ${p.checked?h(p.checked):'未做'} ｜ 复核人 ${h(p.reviewers.join('、'))||'待复核'}</p>
    <button id="draft">登记合卷 PDF</button> <button id="check" ${!p.draft||p.checked?'disabled':''}>我已人工检查通过</button> <button id="review" ${!p.checked?'disabled':''}>我来复核：通过</button>
@@ -373,6 +387,8 @@ function showProject(){
   $('viUnify').onclick=()=>{viProject=true;tab='vi';render();};
   $('viCheck').onclick=guard(async()=>{const [f]=await pickFile('.docx');if(!f)return;notice('正在检查 '+f.name+' …');
     const r=await api('POST','/api/vi/unify',{id:p.id,seq:p.seq,mode:'check',name:f.name},f);project=r.project;showProject();showReport(r);});
+  $('setCustomer').onclick=guard(async()=>{const v=(prompt('招标方（客户）名称。全称、简称用顿号隔开。\n修改后本稿要重新上传检查。',p.customer||'')||'').trim();if(v&&v!==p.customer)await act('set_customer',{customer:v});});
+  if($('ctOk'))$('ctOk').onclick=guard(async()=>{const reason=(prompt('逐条核对后的结论（会记入项目记录）。\n例：业绩表里的客户名属正常引用；第 3 行金额已与报价负责人确认无误。')||'').trim();if(reason)await act('confirm_content',{reason});});
   if($('viWaive'))$('viWaive').onclick=guard(async()=>{const reason=(prompt('为什么要保留这些偏差？（如：报价表为招标方指定表式）')||'').trim();if(reason)await act('waive_vi',{reason});});
   $('draft').onclick=guard(()=>upload('set_draft','.pdf'));
   $('check').onclick=guard(async()=>{if(confirm('已逐项核对当前 PDF 的条款、报价、证书、格式和附件？'))await act('check',{});});
@@ -386,6 +402,16 @@ function showProject(){
 
 // ---------- 格式统一 ----------
 let viSource=null,viProject=false;
+function contentHtml(c,ok){
+  if(!c)return '<p><span class="tag bad">未检查</span> <span class="muted">这份稿是旧版本登记的，请重新上传 Word 稿。</span></p>';
+  const st=c.stats,all=c.price.concat(c.names);
+  return `<p>${c.total?(ok?`<span class="tag warn">${c.total} 处疑点，已核对</span> <span class="muted">${h(ok.by)}：${h(ok.note)}</span>`:`<span class="tag bad">${c.total} 处疑点待核对</span>`):'<span class="tag ok">没有发现疑点</span>'}
+    <span class="muted">查了 ${st.tables} 张报价表的 ${st.rows} 行算术和 ${st.totals} 个合计、${st.upper} 处金额大小写${st.upper_alone?'（另有 '+st.upper_alone+' 处大写金额旁边没有小写，无法比对）':''}；对照了 ${c.known} 个别的客户名称。</span></p>
+   ${!st.tables&&!st.upper?'<p class="muted">没有找到能自动核算的报价表（需要表头同时有“数量”“单价”和“金额/小计/合价”三列）。报价请人工核对。</p>':''}
+   ${!c.known?'<p class="muted">客户名单是空的，也没有别的项目，所以查不出残留的客户名。请到“设置”页填写客户名单。</p>':''}
+   ${all.length?`<table><tr><th style="width:170px">疑点</th><th style="width:220px">位置</th><th>内容</th></tr>${all.map(x=>`<tr><td>${h(x.kind)}</td><td>${h(x.where)}</td><td>${h(x.text)}</td></tr>`).join('')}</table>`:''}
+   ${c.other_orgs.length?`<details><summary class="muted">文中出现的其他单位名称（${c.other_orgs.length} 个，供参考，不算疑点）</summary><p class="muted">${c.other_orgs.map(o=>h(o.name)+' ×'+o.count).join('　')}</p></details>`:''}`;
+}
 function showReport(r){
   const c=r.check;
   dialog(`<h2>${c.ok?'符合新版 VI':'还有 '+c.total+' 处不符合新版 VI'}</h2>
@@ -393,6 +419,7 @@ function showReport(r){
      <p class="muted">共处理 ${r.paragraphs} 个段落、${r.data_tables} 个数据表、${r.layout_tables} 个排版表、${r.sections} 个分节；文字与表格结构核对一致。</p>`:''}
    ${c.items.length?`<table><tr><th>问题</th><th style="width:60px">处数</th><th>例子</th></tr>${c.items.map(i=>`<tr><td>${h(i.label)}</td><td>${i.count}</td><td class="muted">${h(i.examples.join('、'))}</td></tr>`).join('')}</table>`:''}
    ${(r.notes||[]).map(n=>`<p>• ${h(n)}</p>`).join('')}
+   ${r.content?'<h3>报价和客户名</h3>'+contentHtml(r.content):''}
    <form method="dialog"><p><button>知道了</button></p></form>`);
 }
 function showVi(){
@@ -403,6 +430,7 @@ function showVi(){
    <form id="vf">
    <p><button type="button" id="pick">选择电脑上的 Word 文件</button> <button type="button" id="pickLib" class="ghost">从模板库选</button> <span id="src" class="muted">尚未选择文件</span></p>
    <label>项目名称（页眉、封面）<input name="project" size="34" value="${forProject?h(project.title):''}"></label>
+   ${forProject?'':'<label>本次招标方名称（查别的客户名残留用）<input name="customer" size="26" placeholder="某某银行股份有限公司、某某银行"></label>'}
    <label>文件名称<select name="doc_name"><option>投标文件</option><option>应征文件</option><option>响应文件</option><option>报价文件</option></select></label>
    <label>正本 / 副本<select name="copy"><option>正本</option><option>副本</option></select></label>
    <label>页眉右侧文字（不填则用文件名称）<input name="part" size="20" placeholder="第一部分：商务技术部分"></label>
@@ -422,7 +450,7 @@ function showVi(){
     const src=viSource;let body;
     if(src.lib){params.lib=src.lib;params.path=src.path;}else{params.name=src.name;body=src;}
     if(forProject){params.id=project.id;params.seq=project.seq;}
-    else if(mode==='check'){notice('正在检查 …');const c=await api('POST','/api/vi/check',params,body);notice('');return showReport({check:c});}
+    else if(mode==='check'){notice('正在检查 …');const c=await api('POST','/api/vi/check',params,body);notice('');return showReport({check:c,content:c.content});}
     notice('正在处理 '+src.name+'，大文件需要一点时间 …');
     const r=await api('POST','/api/vi/unify',params,body);notice('');
     if(r.project){project=r.project;viProject=false;viSource=null;tab='projects';render();}

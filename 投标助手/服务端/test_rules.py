@@ -2,6 +2,7 @@
 """业务规则回归用例：每条放行规则至少一组“拦截 / 通过”。运行：python 服务端/test_rules.py"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+CLEAN = {'total': 0, 'price': [], 'names': []}
 from rules import new_project, apply, print_blockers, submission_blockers, item_status, RuleError
 
 f = lambda name: {'name': name, 'hash': 'ab' * 32, 'path': name}
@@ -15,7 +16,7 @@ def refused(p, who, action, a=None, file=None):
     raise AssertionError(action + ' 应被拦截')
 
 
-p = new_project('回归样例 · 一标段', '2026-12-31', '经办甲')
+p = new_project('回归样例 · 一标段', '2026-12-31', '经办甲', '甲银行')
 assert '交付清单为空' in print_blockers(p)
 apply(p, '经办甲', 'add_item', {'title': '检测报告', 'source': '附件二第8页', 'owner': '技术乙', 'due': '2026-12-20', 'channel': '电子'})
 apply(p, '经办甲', 'add_item', {'title': '参评样衣', 'source': '第三章', 'owner': '设计丙', 'due': '2026-12-25', 'channel': '样衣'})
@@ -38,7 +39,7 @@ apply(p, '经办甲', 'set_vi', {'total': 3}, f('合卷.docx'))
 assert '合卷 Word 稿还有 3 处不符合新版 VI' in print_blockers(p)
 apply(p, '经办甲', 'waive_vi', {'reason': '招标方指定报价表式'})
 assert not any('VI' in r for r in print_blockers(p))
-apply(p, '经办甲', 'set_vi', {'total': 0}, f('合卷_VI.docx'))
+apply(p, '经办甲', 'set_vi', {'total': 0, 'content': CLEAN}, f('合卷_VI.docx'))
 assert '只有检查出偏差' in refused(p, '经办甲', 'waive_vi', {'reason': 'x'})
 
 # 合卷、检查、双人复核：经办人不能自己复核，同一人不能复核两次
@@ -72,4 +73,24 @@ apply(p, '经办甲', 'set_evidence', {'index': 0, 'expires': '2027-06-30'}, f('
 assert p['vi'] is None and p['draft'] is None and p['reviewers'] == [] and p['receipts'] == [] and p['released'] is None
 assert len(p['history']) == n + 1 and submission_blockers(p)
 assert '请填写你的姓名' in refused(p, '  ', 'check')
+
+# 报价和客户名疑点：没查过或有疑点未核对都不能签章；核对要写结论；换招标方名称后重查
+q = new_project('内容检查 · 一标段', '2026-12-31', '经办甲')
+assert q['customer'] == '' and any('尚未填写招标方' in x for x in print_blockers(q))
+apply(q, '经办甲', 'set_customer', {'customer': '甲银行'})
+assert not any('招标方' in x for x in print_blockers(q))
+apply(q, '经办甲', 'set_vi', {'total': 0}, f('旧接口.docx'))
+assert any('尚未做报价和客户名检查' in x for x in print_blockers(q))
+found = {'total': 2, 'price': [{'kind': '数量×单价不等于金额', 'where': '第 1 个表格第 3 行', 'text': ''}], 'names': [{'kind': '出现别的客户名称', 'where': '正文', 'text': ''}]}
+apply(q, '经办甲', 'set_vi', {'total': 0, 'content': found}, f('合卷.docx'))
+assert any('2 处报价或客户名疑点尚未核对' in x for x in print_blockers(q))
+assert '请填写核对结论' in refused(q, '经办甲', 'confirm_content', {'reason': ' '})
+apply(q, '复核丁', 'confirm_content', {'reason': '业绩表里的乙银行属正常；第 3 行已改'})
+assert not any('疑点' in x for x in print_blockers(q)) and q['vi']['content_ok']['by'] == '复核丁' and '已逐条核对 2 处' in q['history'][-1]['action']
+apply(q, '经办甲', 'set_draft', {}, f('合卷.pdf'))
+assert q['vi']['content_ok']                                   # 登记 PDF 不清除核对结论
+apply(q, '经办甲', 'set_customer', {'customer': '丙银行'})
+assert q['vi'] is None and q['draft'] is None                  # 招标方变了，客户名要重查
+apply(q, '经办甲', 'set_vi', {'total': 0, 'content': CLEAN}, f('合卷2.docx'))
+assert '没有需要核对' in refused(q, '经办甲', 'confirm_content', {'reason': 'x'})
 print('收件、有效期、VI 格式、双人独立复核、多介质回执和改稿失效场景通过')

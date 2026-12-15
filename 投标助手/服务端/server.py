@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth, search
+import rules, vi, auth, search, content
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -260,6 +260,38 @@ def list_projects():
     return sorted(out, key=lambda x: (x['done'], x['deadline']))
 
 
+def customers_path():
+    return os.path.join(lib_root('项目库'), '_客户名单.json')
+
+
+def load_customers():
+    try:
+        with open(customers_path(), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def project_customers(skip=None):
+    """各项目登记的招标方名称（可排除当前项目）。"""
+    out, root = set(), lib_root('项目库')
+    for n in os.listdir(root):
+        if re.match(r'^[0-9a-f]{12}\.json$', n) and n[:-5] != skip:
+            try:
+                with open(os.path.join(root, n), encoding='utf-8') as f:
+                    out.add(json.load(f).get('customer') or '')
+            except (OSError, ValueError):
+                pass
+    return sorted(out - {''})
+
+
+def content_check(path, customer, pid=None):
+    """报价和客户名检查。别的客户 = 客户名单 + 其他项目的招标方。疑点最多留 200 条，免得项目文件过大。"""
+    r = content.check(path, customer, load_customers() + project_customers(pid), (CONFIG or {}).get('company') or vi.load_vi()['company'])
+    r['price'], r['names'] = r['price'][:200], r['names'][:200]
+    return r
+
+
 def store_project_file(pid, kind, tmp, name):
     folder = os.path.join(lib_root('项目库'), pid, kind)
     os.makedirs(folder, exist_ok=True)
@@ -497,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.4', 'login': self.login_state(),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.5', 'login': self.login_state(),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
             self.host_only()
@@ -513,6 +545,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'results': get_index().search((q.get('q') or '').strip(), q.get('lib') or None), 'status': get_index().status()})
         elif path == '/api/search/status':
             self.send_json(get_index().status())
+        elif path == '/api/customers':
+            self.send_json({'list': load_customers(), 'from_projects': project_customers()})
         elif path == '/api/list':
             self.send_json(list_lib(q.get('lib'), q.get('path'), (q.get('q') or '').strip()))
         elif path == '/api/file':
@@ -573,18 +607,24 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/project/new':
             b = self.body_json()
             title, deadline = rules.need(b.get('title'), '项目及标段名称'), rules.need(b.get('deadline'), '递交截止日期')
+            customer = rules.need(b.get('customer'), '招标方（客户）名称')[:200]
             if not re.match(r'^\d{4}-\d{2}-\d{2}$', deadline):
                 raise Refuse('递交截止日期格式应为 2026-12-31')
             pid = uuid.uuid4().hex[:12]
             with LOCK:
-                save_json(project_path(pid), rules.new_project(title, deadline, who))
+                save_json(project_path(pid), rules.new_project(title, deadline, who, customer))
             self.send_json({'id': pid})
         elif path == '/api/project/act':
             self.act(q, who)
+        elif path == '/api/customers':
+            names = sorted(set(content.split_names(self.body_json().get('names') or '')))[:2000]
+            with LOCK:
+                save_json(customers_path(), names)
+            self.send_json({'ok': True, 'count': len(names)})
         elif path == '/api/vi/check':
             src, name, temp, _ = self.source_file(q, '.docx')
             try:
-                self.send_json(dict(vi.check(src), name=name))
+                self.send_json(dict(vi.check(src), name=name, content=content_check(src, q.get('customer', ''))))
             finally:
                 if temp:
                     os.remove(src)
@@ -699,9 +739,10 @@ class Handler(BaseHTTPRequestHandler):
                 report = vi.unify(src, dst, meta)
             rel = os.path.relpath(dst, lib_root('项目库')).replace(os.sep, '/')
             report.update(name=os.path.basename(dst), lib='项目库', path=rel)
+            report['content'] = content_check(dst, load_project(pid).get('customer', '') if pid else q.get('customer', ''), pid)
             if pid:
                 f = {'name': os.path.basename(dst), 'hash': sha256(dst), 'lib': '项目库', 'path': rel}
-                report['project'] = dict(commit(pid, q.get('seq'), who, 'set_vi', {'total': report['check']['total']}, lambda: f), id=pid)
+                report['project'] = dict(commit(pid, q.get('seq'), who, 'set_vi', {'total': report['check']['total'], 'content': report['content']}, lambda: f), id=pid)
             self.send_json(report)
         finally:
             if temp and os.path.exists(src):

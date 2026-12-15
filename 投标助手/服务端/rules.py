@@ -17,11 +17,11 @@ def now():
     return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
 
-def new_project(title, deadline, who):
-    p = {'schema': 2, 'title': title, 'deadline': deadline, 'seq': 0, 'revision': 1, 'items': [],
+def new_project(title, deadline, who, customer=''):
+    p = {'schema': 2, 'title': title, 'deadline': deadline, 'customer': customer, 'seq': 0, 'revision': 1, 'items': [],
          'vi': None, 'draft': None, 'checked': None, 'reviewers': [], 'sealed': None, 'released': None,
          'receipts': [], 'history': []}
-    record(p, who, '建立项目，递交截止 ' + deadline)
+    record(p, who, '建立项目，递交截止 ' + deadline + ('，招标方 ' + customer if customer else ''))
     return p
 
 
@@ -50,6 +50,8 @@ def item_status(item, deadline):
 def print_blockers(p):
     """还差什么才能送去签章。返回原因列表，空表示可以。"""
     r = []
+    if not p.get('customer'):
+        r.append('尚未填写招标方（客户）名称，无法检查别的客户名残留')
     if not p['items']:
         r.append('交付清单为空')
     for it in p['items']:
@@ -63,6 +65,12 @@ def print_blockers(p):
         r.append('合卷 Word 稿尚未做新版 VI 格式检查')
     elif vi['total'] and not vi.get('waived'):
         r.append('合卷 Word 稿还有 %d 处不符合新版 VI' % vi['total'])
+    if vi:
+        c = vi.get('content')
+        if c is None:
+            r.append('合卷 Word 稿尚未做报价和客户名检查（请重新上传 Word 稿）')
+        elif c['total'] and not vi.get('content_ok'):
+            r.append('合卷 Word 稿有 %d 处报价或客户名疑点尚未核对' % c['total'])
     if not p['draft']:
         r.append('尚未登记合卷 PDF')
     if not p['checked']:
@@ -129,7 +137,25 @@ def apply(p, who, action, a, file=None):
         if not file:
             raise RuleError('缺少 Word 稿')
         revise(p, who, 'VI 格式检查 %s：%s' % (file['name'], '符合新版 VI' if not a['total'] else '%d 处偏差' % a['total']))
-        p['vi'] = dict(file, total=a['total'], waived=None)
+        c = a.get('content')
+        if c and c['total']:
+            record(p, who, '内容检查 %s：%d 处报价疑点，%d 处别的客户名' % (file['name'], len(c['price']), len(c['names'])))
+        p['vi'] = dict(file, total=a['total'], waived=None, content=c, content_ok=None)
+        return
+    if action == 'confirm_content':
+        c = (p['vi'] or {}).get('content')
+        if not c or not c['total']:
+            raise RuleError('当前稿没有需要核对的报价或客户名疑点')
+        note = need(a.get('reason'), '核对结论（如：业绩表里的客户名属正常；第 3 行金额已与报价负责人确认）')
+        p['vi']['content_ok'] = {'by': who, 'note': note, 'time': now()}
+        record(p, who, '已逐条核对 %d 处报价和客户名疑点：%s' % (c['total'], note))
+        return
+    if action == 'set_customer':
+        name = need(a.get('customer'), '招标方（客户）名称')
+        if name == p.get('customer'):
+            return
+        p['customer'] = name
+        revise(p, who, '招标方名称改为 ' + name)
         return
     if action == 'waive_vi':
         if not p['vi'] or not p['vi']['total']:

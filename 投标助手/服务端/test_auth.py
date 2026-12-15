@@ -89,7 +89,7 @@ assert call('POST', '/api/setup', {'dirs': dirs})[0] == 200
 assert call('POST', '/api/login/config', {'on': True})[0] == 400                      # 名单为空不能开启，避免把自己锁在外面
 assert call('POST', '/api/login/person', {'name': '经办甲', 'phone': '13800000001'})[0] == 200
 assert call('POST', '/api/login/person', {'name': '复核丁', 'phone': '13800000002'})[0] == 200
-new = {'title': '登录回归', 'deadline': '2026-12-31'}
+new = {'title': '登录回归', 'deadline': '2026-12-31', 'customer': '甲银行'}
 assert call('POST', '/api/project/new', new, who='经办甲')[0] == 200                   # 未开启登录时仍按自填姓名
 assert call('POST', '/api/login/code', {'phone': '13800000001'})[0] == 400            # 未开启时不发码
 assert call('POST', '/api/login/config', {'on': True, 'provider': 'aliyun'})[0] == 400   # 短信设置不全不能保存

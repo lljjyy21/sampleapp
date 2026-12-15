@@ -61,7 +61,8 @@ assert call('POST', '/api/upload', dict(up, lib='项目库', path=''), b'x', **K
 assert call('POST', '/api/mkdir', {'lib': '图片库', 'path': '', 'name': '2026 新款'}, **K)[0] == 200
 
 # 项目：从资料库选凭据（带出有效期）、VI 统一并登记、PDF 校验、并发冲突
-pid = call('POST', '/api/project/new', body={'title': '接口回归 · 一标段', 'deadline': '2026-12-31'}, **K)[1]['id']
+assert call('POST', '/api/project/new', body={'title': '缺招标方', 'deadline': '2026-12-31'}, **K)[0] == 422
+pid = call('POST', '/api/project/new', body={'title': '接口回归 · 一标段', 'deadline': '2026-12-31', 'customer': '甲银行'}, **K)[1]['id']
 act = lambda p, who='经办甲', body=None, **a: call('POST', '/api/project/act', dict(a, id=pid, seq=p['seq']), body, who=who, **K)
 p = call('GET', '/api/project', {'id': pid})[1]
 p = act(p, action='add_item', title='质量体系证书', source='附件二', owner='档案室', due='2026-12-20', channel='电子')[1]
@@ -72,8 +73,38 @@ assert act(stale, action='request_item', index=0)[0] == 409                     
 old = os.path.join(d, '旧格式.docx'); test_vi.old_docx(old)
 r = call('POST', '/api/vi/unify', {'id': pid, 'seq': p['seq'], 'name': '合卷稿.docx', 'project': '接口回归', 'cover': 'add'}, open(old, 'rb').read(), **K)[1]
 assert r['check']['ok'] and r['content_unchanged'] and r['project']['vi']['total'] == 0 and r['name'].endswith('合卷稿_新版VI.docx')
+assert r['content']['total'] == 0 and r['content']['customer'] == '甲银行' and r['project']['vi']['content']['total'] == 0
 p = r['project']
 assert call('GET', '/api/file', {'lib': '项目库', 'path': r['path']})[1][:2] == b'PK'
+
+# 报价和客户名检查：别的客户 = 客户名单 + 其他项目的招标方；有疑点要核对后才放行
+import zipfile
+import test_content as tc
+call('POST', '/api/project/new', body={'title': '另一个项目', 'deadline': '2026-12-31', 'customer': '乙银行'}, **K)
+assert call('POST', '/api/customers', body={'names': '丙保险、丁医院\n丙保险'}, **K)[1]['count'] == 2
+assert call('POST', '/api/customers', body={'names': 'x'})[0] == 403
+c = call('GET', '/api/customers')[1]
+assert c['list'] == ['丁医院', '丙保险'] and c['from_projects'] == ['乙银行', '甲银行']
+dirty = os.path.join(d, '脏稿.docx')
+with zipfile.ZipFile(old) as zi, zipfile.ZipFile(dirty, 'w', zipfile.ZIP_DEFLATED) as zo:   # 在正常稿里掺进别的客户名和算错的报价
+    for n in zi.namelist():
+        raw = zi.read(n)
+        if n == 'word/document.xml':
+            add = tc.p('致：甲银行') + tc.p('感谢乙银行和丙保险的信任。') + tc.tbl([tc.HEAD, ['1', '男西服', '100', '1280', '128800', '']])
+            raw = raw.decode('utf-8')
+            at = raw.rindex('<w:sectPr')   # 正文末尾的分节属性之前
+            raw = (raw[:at] + add + raw[at:]).encode('utf-8')
+        zo.writestr(n, raw)
+r2 = call('POST', '/api/vi/check', {'name': '脏稿.docx', 'customer': '甲银行'}, open(dirty, 'rb').read(), **K)[1]['content']
+assert [x['kind'] for x in r2['price'] + r2['names']] == ['数量×单价不等于金额', '出现别的客户名称', '出现别的客户名称'] and r2['known'] == 4
+assert r2['names'][0]['where'] == '正文“感谢乙银行和丙保险的信任。”' and sorted(x['text'][:5] for x in r2['names']) == ['“丙保险”', '“乙银行”']
+r2 = call('POST', '/api/vi/unify', {'id': pid, 'seq': p['seq'], 'name': '脏稿.docx', 'mode': 'check'}, open(dirty, 'rb').read(), **K)[1]
+assert r2['content']['total'] == 3 and any('3 处报价或客户名疑点尚未核对' in x for x in r2['project']['print_blockers'])
+assert act(r2['project'], action='confirm_content', reason='')[0] == 422
+p = act(r2['project'], action='confirm_content', reason='已改正并与报价负责人核对')[1]
+assert not any('疑点' in x for x in p['print_blockers']) and p['vi']['content_ok']['by'] == '经办甲'
+r = call('POST', '/api/vi/unify', {'id': pid, 'seq': p['seq'], 'name': '合卷稿.docx', 'project': '接口回归', 'cover': 'add'}, open(old, 'rb').read(), **K)[1]
+p = r['project']
 assert call('POST', '/api/vi/check', {'name': '旧稿.docx'}, open(old, 'rb').read(), **K)[1]['total'] > 0
 assert call('POST', '/api/vi/check', {'name': '旧稿.doc'}, b'x', **K)[0] == 400
 assert call('POST', '/api/vi/check', {'name': '假.docx'}, b'not a zip', **K)[0] == 400
@@ -87,6 +118,6 @@ assert p['print_blockers'] == []
 p = act(p, action='seal', name='签毕.pdf', body=b'%PDF-1.4 sealed')[1]
 p = act(p, who='授权己', action='release')[1]
 p = act(p, action='receipt', channel='电子', name='平台受理回执.png', body=b'png')[1]
-assert p['submission_blockers'] == [] and call('GET', '/api/projects')[1][0]['done']
+assert p['submission_blockers'] == [] and next(x for x in call('GET', '/api/projects')[1] if x['id'] == pid)['done']
 assert not os.listdir(os.path.join(dirs['项目库'], '_临时'))                        # 临时文件都清掉了
 print('安装、三库、权限、路径安全、项目全流程、VI 登记和并发冲突场景通过')

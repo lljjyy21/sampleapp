@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""报价与客户名残留检查的回归用例。运行：python 服务端/test_content.py"""
+import os, sys, tempfile, zipfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import content
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def p(t):
+    return '<w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>' % t
+
+
+def tbl(rows):
+    def cell(c):
+        span = ''
+        if isinstance(c, tuple):
+            c, n = c
+            span = '<w:tcPr><w:gridSpan w:val="%d"/></w:tcPr>' % n
+        return '<w:tc>%s%s</w:tc>' % (span, p(c))
+    return '<w:tbl><w:tblPr/>%s</w:tbl>' % ''.join('<w:tr>%s</w:tr>' % ''.join(cell(c) for c in r) for r in rows)
+
+
+def docx(body, header=''):
+    path = os.path.join(tempfile.mkdtemp(), 'a.docx')
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('word/document.xml', '<w:document %s><w:body>%s<w:sectPr/></w:body></w:document>' % (W, body))
+        if header:
+            z.writestr('word/header1.xml', '<w:hdr %s>%s</w:hdr>' % (W, p(header)))
+    return path
+
+
+def kinds(r):
+    return [x['kind'] for x in r['price'] + r['names']]
+
+
+# 大写金额
+for s, v in [('壹佰贰拾叁万肆仟伍佰陆拾柒元整', 1234567), ('壹拾万元整', 100000), ('拾万元整', 100000), ('贰仟零伍元叁角', 2005.3),
+             ('壹亿零叁佰万元整', 103000000), ('玖拾玖元玖角玖分', 99.99), ('叁万零贰拾元零伍分', 30020.05), ('伍元整', 5)]:
+    assert content.upper_value(s) == v, (s, content.upper_value(s))
+    assert content.UPPER.search('人民币' + s + '。').group(0) == s, s
+assert content.number('1,234.50元') == 1234.5 and content.number('12.5万元') == 125000 and content.number('100套', True) == 100
+assert content.number('100套') is None and content.number('5%') is None and content.number('2026-12-31') is None
+
+HEAD = ['序号', '品名', '数量', '单价（元）', '小计（元）', '备注']
+good = [HEAD, ['1', '男西服', '100套', '1,280.00', '128,000.00', ''], ['2', '女西服', '80', '1180', '94400', ''],
+        ['3', '衬衫', '360', '168.5', '60660', ''], [('合计', 4), '283,060.00', '']]
+ok = '投标总价：人民币贰拾捌万叁仟零陆拾元整（¥283,060.00）'
+
+# 全部正确：零疑点，而且确实查到了东西
+r = content.check(docx(p('报价明细表') + tbl(good) + p(ok) + p('我方投标报价为 283060 元。')), '甲银行', ['乙银行'], '宁波培罗成集团有限公司')
+assert r['total'] == 0, r
+assert r['stats'] == {'tables': 1, 'rows': 3, 'totals': 1, 'upper': 1, 'upper_alone': 0}, r['stats']
+
+# 行算错、合计算错
+bad = [list(x) for x in good]
+bad[2][4] = '94500'                      # 80 × 1180 = 94400
+r = content.check(docx(tbl(bad)))
+assert kinds(r) == ['数量×单价不等于金额', '合计不等于各行之和'] and '第 3 行' in r['price'][0]['where'] and '94400' in r['price'][0]['text'], r
+bad = [list(x) for x in good]
+bad[4][1] = '283,600.00'                 # 合并 4 列后金额在第 5 列
+assert kinds(content.check(docx(tbl(bad)))) == ['合计不等于各行之和']
+
+# 小计分组 + 总计；金额列用万元
+grp = [['项目', '数量', '单价（元）', '金额（万元）'], ['西服', '100', '1200', '12'], ['衬衫', '200', '150', '3'], ['小计', '', '', '15'],
+       ['皮鞋', '50', '400', '2'], ['小计', '', '', '2'], ['总计', '', '', '17']]
+assert content.check(docx(tbl(grp)))['total'] == 0
+grp[5][3] = '3'
+assert kinds(content.check(docx(tbl(grp)))) == ['合计不等于各行之和']
+
+# 不是报价表、表头有歧义、空行：不查也不误报
+assert content.check(docx(tbl([['姓名', '职务', '年限'], ['张三', '经理', '10']])))['stats']['tables'] == 0
+assert content.check(docx(tbl([['品名', '数量', '含税单价', '不含税单价', '金额'], ['a', '2', '10', '9', '18']])))['stats']['tables'] == 0
+assert content.check(docx(tbl([HEAD, ['1', '男西服', '', '', '', '按实结算'], ['2', '女西服', '详见附件', '1180', '', '']])))['total'] == 0
+
+# 大小写不一致；只有大写没有小写时不报
+r = content.check(docx(p('投标总价：人民币贰拾捌万叁仟零陆拾元整（¥283,600.00）')))
+assert kinds(r) == ['金额大小写不一致'] and '283060' in r['price'][0]['text']
+assert kinds(content.check(docx(tbl([['投标总价', '小写：283060元', '大写：贰拾捌万叁仟陆佰元整']])))) == ['金额大小写不一致']
+r = content.check(docx(p('履约保证金为人民币伍万元整。')))
+assert r['total'] == 0 and r['stats']['upper_alone'] == 1
+
+# 总价前后不一致
+r = content.check(docx(p('投标总价：¥283,060.00') + p('中间内容') + tbl([['投标报价', '283,600.00元']]) + p('交货期 30 天，质保 2 年。')))
+assert kinds(r) == ['投标总价前后不一致'] and '283060' in r['price'][0]['text'] and '283600' in r['price'][0]['text']
+assert content.check(docx(p('投标总价：¥283,060.00') + p('投标报价 28.306 万元')))['total'] == 0
+
+# 客户名残留：正文、表格、页眉；本次客户和本公司不算；名字互相包含时不误报
+body = p('致：甲银行股份有限公司') + p('我公司曾为乙 银行提供服务，乙银行评价良好。') + tbl([['采购人', '丙保险']]) + p('宁波培罗成集团有限公司')
+r = content.check(docx(body, header='PROGEN ｜ 乙银行行服项目'), '甲银行股份有限公司、甲银行', ['乙银行、丙保险', '甲银行', '丁医院', '培罗成'], '宁波培罗成集团有限公司')
+assert kinds(r) == ['出现别的客户名称'] * 2 and r['known'] == 5, r
+assert '“乙银行”出现 3 次。' in r['names'][0]['text'] and '页眉' in r['names'][0]['text'] and '“丙保险”出现 1 次' in r['names'][1]['text']
+r = content.check(docx(p('中国太平洋保险（集团）股份有限公司采购项目，太平洋保险行服。')), '中国太平洋保险、太平洋保险', ['太平洋', '平安保险'])
+assert r['total'] == 0, r                                                     # “太平洋”是本次客户名的一部分
+assert kinds(content.check(docx(p('平安保险行服项目')), '太平洋保险', ['平安保险'])) == ['出现别的客户名称']
+
+# 名单外的单位名称只列出来供参考，不算疑点
+r = content.check(docx(p('我公司曾为东方航空有限公司和南方电网集团提供职业装。') + p('东方航空有限公司评价良好。')), '甲银行', [], '宁波培罗成集团有限公司')
+assert r['total'] == 0 and r['other_orgs'][0] == {'name': '东方航空有限公司', 'count': 2} and any(o['name'] == '南方电网集团' for o in r['other_orgs']), r
+
+r = content.check(docx(p('类似业绩') + tbl([['合同名称', '乙银行行服采购合同']]) + p('宁波培罗成股份有限公司、九江培罗成制衣有限公司')), '甲银行', ['乙银行'], '宁波培罗成集团有限公司')
+assert '其中 1 次所在位置提到业绩、案例或合同' in r['names'][0]['text'] and r['other_orgs'] == [], r   # 业绩里的引用照样报，但注明；子公司不列
+
+# 坏文件
+try:
+    content.check(__file__)
+    raise SystemExit('应当拒绝非 docx')
+except ValueError:
+    pass
+print('大写金额、行算术、小计与合计、万元换算、大小写、总价一致、客户名残留和不误报场景通过')
