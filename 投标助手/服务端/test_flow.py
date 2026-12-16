@@ -77,7 +77,8 @@ assert call('POST', '/api/ai/config', body={'providers': [{'name': 'kimi', 'base
 two = [{'name': 'kimi', 'base_url': 'http://127.0.0.1:9/v1', 'model': 'kimi-x', 'key': 'sk-secret-1'}, {'name': 'local', 'base_url': FAKE, 'model': 'qwen'}]
 assert call('POST', '/api/ai/config', body={'providers': two})[0] == 200
 c = call('GET', '/api/ai/config')[1]['providers']
-assert c == [{'name': 'kimi', 'base_url': 'http://127.0.0.1:9/v1', 'model': 'kimi-x', 'has_key': True}, {'name': 'local', 'base_url': FAKE, 'model': 'qwen', 'has_key': False}], c
+assert c == [{'name': 'kimi', 'base_url': 'http://127.0.0.1:9/v1', 'model': 'kimi-x', 'has_key': True, 'vision': False},
+             {'name': 'local', 'base_url': FAKE, 'model': 'qwen', 'has_key': False, 'vision': False}], c
 assert 'sk-secret-1' not in json.dumps(call('GET', '/api/state')[1]) and call('GET', '/api/state')[1]['ai'] == ['kimi', 'local']
 two[0]['key'] = ''                                   # 不重填密钥 = 沿用原来的
 assert call('POST', '/api/ai/config', body={'providers': two})[0] == 200
@@ -130,6 +131,45 @@ st, r = call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, open(o
 assert st == 400 and '扫描' in r['error'], (st, r)
 st, r = call('POST', '/api/ai/read_tender', {'name': '招标文件.pdf'}, b'%PDF-1.4')
 assert st == 400 and '不是有效的 PDF' in r['error'], (st, r)
+
+# 扫描件先做文字识别再读。这里把本机的识别引擎换成假的（真引擎在 test_ocr.py 里测）：每页的第一张图认出一段字
+import ocr
+real_engines, real_files, seen = ocr.engines, ocr.recognize_files, []
+have = lambda ok: (lambda refresh=False: [{'id': 'tesseract', 'label': 'Tesseract', 'ok': ok, 'detail': ''}])
+ocr.engines = have(True)
+ocr.recognize_files = lambda paths, engine, ai_fn=None: (seen.append((engine, [os.path.basename(x) for x in paths])) or [mock_ai.SEEN if x.endswith('1_0.png') or 'img' in x else '' for x in paths])
+big = lambda name, pages: (test_pdf.make_pdf(os.path.join(pdf_dir, name), pages, image=(400, 400)), open(os.path.join(pdf_dir, name), 'rb').read())[1]
+assert call('GET', '/api/state')[1]['ocr'] == {'local': 'Tesseract', 'ai': ''}
+r = call('POST', '/api/ai/read_tender', {'name': '扫描的招标文件.pdf'}, big('d.pdf', [None, None]))[1]      # 整份是扫描件：第 1 页认出来了，第 2 页没认出来
+assert [x['title'] for x in r['items']] == [x['title'] for x in t], r
+assert '有 1 页是扫描图片，文字是识别出来的，可能有错字，请对照原件（第 1 页）' in r['note'] and '读不出文字（第 2 页）' in r['note'], r['note']
+assert seen == [('tesseract', ['p00001_0.png', 'p00002_0.png'])], seen
+r = call('POST', '/api/ai/read_tender', {'name': '拍照的招标文件.jpg'}, b'\xff\xd8\xff\xe0' + b'0' * 64)[1]          # 图片也能读
+assert [x['title'] for x in r['items']] == [x['title'] for x in t] and r['note'].startswith('这是图片，文字是识别出来的') and seen[-1] == ('tesseract', ['img.jpg']), (r, seen)
+ocr.recognize_files = lambda paths, engine, ai_fn=None: ['' for _ in paths]
+st, r = call('POST', '/api/ai/read_tender', {'name': '扫描的招标文件.pdf'}, big('d.pdf', [None, None]))
+assert st == 400 and '文字识别没有认出像样的文字' in r['error'], r
+# 本机没有引擎：没配能看图的 AI 就明说读不了；配了就先问人同不同意把图片发出去
+ocr.engines, ocr.recognize_files = have(False), real_files
+st, r = call('POST', '/api/ai/read_tender', {'name': '扫描的招标文件.pdf'}, big('d.pdf', [None, None]))
+assert st == 400 and '没有可用的文字识别引擎' in r['error'], r
+st, r = call('POST', '/api/ai/read_tender', {'name': '拍照的招标文件.png'}, b'x')
+assert st == 400 and '这是一张图片' in r['error'], r
+assert call('POST', '/api/ai/config', body={'providers': [dict(x, vision=x['name'] == 'local') for x in two]})[0] == 200
+assert call('GET', '/api/state')[1]['ocr'] == {'local': '', 'ai': '局域网里的本地模型'}
+before = len(mock_ai.Handler.calls)
+assert call('POST', '/api/ai/read_tender', {'name': '扫描的招标文件.pdf'}, big('d.pdf', [None, None]))[1] == {'ask_ocr': {'pages': 2, 'provider': '局域网里的本地模型', 'rest': 0}}
+assert len(mock_ai.Handler.calls) == before                                          # 还没同意，什么都没发出去
+st, r = call('POST', '/api/ai/read_tender', {'name': '扫描的招标文件.pdf', 'ocr': 'skip'}, big('d.pdf', [None, None]))
+assert st == 400 and len(mock_ai.Handler.calls) == before, r
+r = call('POST', '/api/ai/read_tender', {'name': '扫描的招标文件.pdf', 'ocr': 'ai'}, big('d.pdf', [None, None]))[1]
+sent = mock_ai.Handler.calls[before:]
+assert [x['title'] for x in r['items']] == [x['title'] for x in t] and '有 2 页是扫描图片，文字是识别出来的' in r['note'], r
+assert [c['image'] for c in sent] == [True, True, False], sent                        # 两页各发一张图，再发一次读标
+assert call('POST', '/api/ocr/test', body={'engine': 'ai'})[1]['text'].startswith('第三章') and call('POST', '/api/ocr/test', body={'engine': 'x'})[0] == 400
+assert call('POST', '/api/ocr/test', body={'engine': 'ai'}, who='')[0] == 200 and call('GET', '/api/ocr/status')[1]['ai'] == '局域网里的本地模型'
+ocr.engines = real_engines
+assert call('POST', '/api/ai/config', body={'providers': two})[0] == 200
 
 # 新项目：从模块库拼装——经济部分放前面、不要“资质证书”、客户名换成新的
 pid = call('POST', '/api/project/new', body={'title': '东方证券职业装采购', 'deadline': '2026-12-31', 'customer': '东方证券股份有限公司、东方证券'})[1]['id']
@@ -189,4 +229,4 @@ assert '还没有 Word 稿' in call('POST', '/api/project/ai_check', {'id': empt
 
 # 所有 AI 请求都发到了本机假服务
 assert mock_ai.Handler.calls and all(c['path'] == '/v1/chat/completions' for c in mock_ai.Handler.calls)
-print('拆模块、搜索、AI 设置与密钥保护、备用服务、润色采用留底、读标、换序拼装、客户名替换、改段落重检、AI 通读、AI 找承诺场景通过')
+print('拆模块、搜索、AI 设置与密钥保护、备用服务、润色采用留底、读标、换序拼装、客户名替换、改段落重检、AI 通读、AI 找承诺、扫描件识别后读标场景通过')

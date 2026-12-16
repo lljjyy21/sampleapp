@@ -161,13 +161,13 @@ async function showSearch(){
      ${x.image?`<img loading="lazy" src="${fileUrl(x.lib,x.path)}" alt="" data-open="${h(x.lib+'|'+x.path)}">`:''}
      <div class="body"><span class="tag">${x.lib}</span> <b>${mark(x.name,gQuery)}</b> <span class="muted">${mark(x.path.split('/').slice(0,-1).join(' / '),gQuery)} · ${size(x.size)} · ${x.mtime}</span>
       ${x.note?`<div class="snip">备注：${mark(x.note,gQuery)}</div>`:''}${x.snippets.map(t=>`<div class="snip">${mark(t,gQuery)}</div>`).join('')}
-      <div class="muted">命中：${x.where.join('、')}${x.hits>1?'（正文 '+x.hits+' 处）':''}${x.kind==='仅文件名'?' · 这类文件只能按文件名和备注搜':x.kind==='读取失败'?' · 文件打不开，只能按文件名搜':''}</div></div>
+      <div class="muted">命中：${x.where.join('、')}${x.hits>1?'（正文 '+x.hits+' 处）':''}${x.kind==='仅文件名'?' · 这类文件只能按文件名和备注搜':x.kind==='读取失败'?' · 文件打不开，只能按文件名搜':x.kind==='识别可搜'?' · 里面的字是文字识别认出来的，可能有错字':x.kind==='等待识别'?' · 正在排队做文字识别，识别完能按里面的文字搜':''}</div></div>
      <div class="act" style="white-space:nowrap"><button class="ghost" data-open="${h(x.lib+'|'+x.path)}">打开</button> <button class="ghost" data-dl="${h(x.lib+'|'+x.path)}">下载</button> <button class="ghost" data-at="${h(x.lib+'|'+x.path)}">所在文件夹</button>${/\.docx$/i.test(x.name)?` <button data-vi="${h(x.lib+'|'+x.path)}">按 VI 统一</button>`:''}</div></div>`).join('')
      +(r.results.length>=80?'<p class="muted">只显示前 80 条，请加词缩小范围。</p>':''):'<p>没有找到。可以换个说法，或少输几个字。</p>'}
   </section>
-  <section><h2>搜索范围</h2><table><tr><th>库</th><th>文件数</th><th>能搜正文</th><th>只能搜文件名和备注</th><th>打不开</th><th>状态</th></tr>
-   ${libs.map(l=>`<tr><td>${l}</td><td>${st[l].total}</td><td>${st[l]['正文可搜']}</td><td>${st[l]['仅文件名']}</td><td>${st[l]['读取失败']||''}</td><td>${st[l].online?'<span class="tag ok">已连接</span>':'<span class="tag bad">连不上</span>'}</td></tr>`).join('')}</table>
-   <p class="muted">Word（.docx）、Excel（.xlsx）、PPT（.pptx）、PDF 和文本文件能搜到里面的文字（PDF 读前 300 页）；图片、扫描出来的 PDF、带打开密码的 PDF、老版 .doc 只能按文件名、所在文件夹和备注搜，所以图片和扫描件请起好文件名或写备注。
+  <section><h2>搜索范围</h2><table><tr><th>库</th><th>文件数</th><th>能搜正文</th><th>识别后能搜</th><th>排队识别中</th><th>只能搜文件名和备注</th><th>打不开</th><th>状态</th></tr>
+   ${libs.map(l=>`<tr><td>${l}</td><td>${st[l].total}</td><td>${st[l]['正文可搜']}</td><td>${st[l]['识别可搜']||''}</td><td>${st[l]['等待识别']||''}</td><td>${st[l]['仅文件名']}</td><td>${st[l]['读取失败']||''}</td><td>${st[l].online?'<span class="tag ok">已连接</span>':'<span class="tag bad">连不上</span>'}</td></tr>`).join('')}</table>
+   <p class="muted">Word（.docx）、Excel（.xlsx）、PPT（.pptx）、PDF 和文本文件能搜到里面的文字（PDF 读前 300 页）；资料库、模板库里的图片和扫描出来的 PDF，${state.ocr.local?'主机会在后台做文字识别（'+h(state.ocr.local)+'，每份 PDF 识别前 20 页），识别完也能搜到里面的字，但认出来的字可能有错，所以仍然建议起好文件名或写备注':'因为主机上没有文字识别引擎，只能按文件名、所在文件夹和备注搜，请起好文件名或写备注'}。图片库里的照片、带打开密码的 PDF、老版 .doc 只能按文件名、所在文件夹和备注搜。
    文件有增删改后约 20 秒内自动更新。上次更新：${r.status.updated||'正在建立'}。 <button class="link" id="rebuild">全部重新读一遍</button></p></section>`;
   $('rebuild').onclick=guard(async()=>{notice('正在重新读取全部文件 …');const x=await api('POST','/api/search/rebuild',null,{});notice('已重新读取 '+x.added+' 个文件');showSearch();});
   $('main').onclick=guard(async e=>{
@@ -205,7 +205,7 @@ async function showSettings(){
    <p>同一局域网内的电脑不用安装任何东西，用 Chrome 或 Edge 打开：${lan}。打开后在右上角填自己的姓名，即可查看和登记，所有人看到的是同一份数据。</p>
    <p class="muted">打不开时：确认主机上的投标助手窗口还开着；Windows 防火墙首次弹窗要点“允许访问”（专用网络）。三个库是普通文件夹，也可以在主机上右键“共享”，让同事在资源管理器里直接成批复制文件。</p></section>
   ${state.configured&&!(state.login.on&&!state.login.me)?'<section id="custBox"><h2>客户名单</h2><p class="muted">正在读取 …</p></section>':''}
-  ${state.configured&&state.is_host?'<section id="aiBox"><h2>AI 服务</h2><p class="muted">正在读取 …</p></section>':''}
+  ${state.configured&&state.is_host?'<section id="aiBox"><h2>AI 服务</h2><p class="muted">正在读取 …</p></section><section id="ocrBox"><h2>扫描件文字识别</h2><p class="muted">正在检测 …</p></section>':''}
   ${state.configured&&state.is_host?'<section id="loginAdmin"><h2>登录与人员名单</h2><p class="muted">正在读取 …</p></section>':state.configured?`<section><h2>登录</h2><p>${state.login.on?'已开启手机号登录：只有名单里的人登录后才能修改，其他人只能查看。':'未开启登录，姓名由各人自己填写。'}<span class="muted"> 人员名单和登录设置只能在主机上调整。</span></p></section>`:''}
   <section><h2>当前生效的 VI：${h(viSpec.name)}</h2>
    <p>字体：<b>${h(viSpec.font)}</b>。<span class="muted">${h(viSpec.font_note)}</span></p>
@@ -222,25 +222,47 @@ async function showSettings(){
   if($('custBox'))drawCustomers().catch(e=>notice(e.message,true));
   if($('loginAdmin'))drawLoginAdmin().catch(e=>notice(e.message,true));
   if($('aiBox'))drawAi().catch(e=>notice(e.message,true));
+  if($('ocrBox'))drawOcr().catch(e=>notice(e.message,true));
+}
+async function drawOcr(refresh){
+  const c=await api('GET','/api/ocr/status',refresh?{refresh:1}:null),box=$('ocrBox');if(!box)return;
+  const rows=c.engines.map(e=>({...e,where:'在主机上识别，文件不出公司网络'})).concat([{id:'ai',label:'AI 看图'+(c.ai?'（'+c.ai+'）':''),ok:!!c.ai,detail:c.ai?'':'上面的 AI 服务里没有勾“能看图”的',where:'图片会发给 AI 服务商；只在读招标文件时用，每次先问'}]);
+  box.innerHTML=`<h2>扫描件文字识别</h2>
+   <p>扫描出来的 PDF 和图片里的字，要先“认”出来才能读、才能搜。程序会用下面第一种能用的方式。<b>认出来的字可能有错（尤其是金额符号、日期、手写和印章），用之前请对照原件。</b></p>
+   <table><tr><th style="width:230px">识别方式</th><th style="width:90px">能不能用</th><th>说明</th><th style="width:300px"></th></tr>
+   ${rows.map(e=>`<tr><td>${h(e.label)}</td><td>${e.ok?'<span class="tag ok">能用</span>':'<span class="tag">不能用</span>'}</td><td>${h(e.detail)}${e.detail?'。':''}<span class="muted">${e.where}</span></td>
+     <td class="act">${e.ok?`<button class="ghost" data-ocrtest="${e.id}">用测试图片试一次</button> <span class="muted" id="ocrR_${e.id}"></span>`:''}</td></tr>`).join('')}</table>
+   <p class="muted">${c.engines.some(e=>e.ok)?`资料库、模板库里的图片和扫描 PDF 会在后台排队识别（每份 PDF 识别前 ${c.pdf_pages} 页），识别完就能按里面的文字搜到：已识别 ${c.done} 份，排队中 ${c.waiting} 份。图片库里是照片，不识别。`
+     :'主机上现在没有能用的识别方式，图片和扫描 PDF 只能按文件名和备注搜。'}
+   <button class="link" id="ocrRefresh">重新检测</button><br>
+   <b>Windows 自带文字识别</b>：Windows 10、11 中文版一般已经带了，不用装东西。显示“不能用”时，按说明里的提示添加中文识别语言后点“重新检测”。<br>
+   <b>Tesseract</b>：免费的开源识别程序，要另外安装，安装时勾选简体中文（Chinese Simplified）语言包，装好后点“重新检测”。</p>`;
+  $('ocrRefresh').onclick=guard(async()=>{notice('正在检测 …');await drawOcr(true);state=await api('GET','/api/state');notice('已重新检测');});
+  box.onclick=guard(async e=>{const id=e.target.dataset.ocrtest;if(!id)return;
+    if(id==='ai'&&!confirm('会把程序自带的一张测试图片（上面只有“投标文件 文字识别测试”几个字）发给 AI 服务。继续吗？'))return;
+    const out=$('ocrR_'+id);out.textContent='正在识别 …';const r=await api('POST','/api/ocr/test',null,{engine:id});
+    out.innerHTML=r.ok?`<span class="tag ok">认对了</span> ${r.seconds} 秒`:`<span class="tag bad">没认对</span> ${h(r.error||('认出来的是：'+(r.text||'（空）')))}`;});
 }
 async function drawAi(){
   const c=await api('GET','/api/ai/config'),saved=Object.fromEntries(c.providers.map(p=>[p.name,p]));
   const names=c.providers.map(p=>p.name).concat(Object.keys(c.presets).filter(n=>!saved[n]));
   $('aiBox').innerHTML=`<h2>AI 服务</h2>
    <p>AI 用来改写文字、通读全文查前后不一致、读招标文件列必交件。<b>它只出候选，采用要人点头。</b>可以同时配几个：排在最前面的先用，连不上时自动换下一个。</p>
-   <form id="aiForm"><table><tr><th style="width:62px">启用</th><th style="width:62px">首选</th><th style="width:150px">服务</th><th>地址</th><th style="width:190px">模型名称</th><th style="width:190px">密钥</th></tr>
+   <form id="aiForm"><table><tr><th style="width:62px">启用</th><th style="width:62px">首选</th><th style="width:150px">服务</th><th>地址</th><th style="width:180px">模型名称</th><th style="width:180px">密钥</th><th style="width:62px">能看图</th></tr>
    ${names.map((n,i)=>{const p=saved[n]||c.presets[n],on=!!saved[n];return `<tr><td><input type="checkbox" name="on_${n}" ${on?'checked':''}></td><td><input type="radio" name="first" value="${n}" ${i===0&&on?'checked':''}></td>
      <td>${h((c.presets[n]||{}).label||n)}</td><td><input name="url_${n}" value="${h(p.base_url)}" style="width:100%"></td><td><input name="model_${n}" value="${h(p.model)}" style="width:100%" ${n==='local'?'placeholder="如 qwen2.5:14b"':''}></td>
-     <td>${n==='local'?'<span class="muted">不需要</span>':`<input type="password" name="key_${n}" style="width:100%" autocomplete="off" placeholder="${p.has_key?'已保存，留空表示不变':'sk-…'}">`}</td></tr>`;}).join('')}</table>
+     <td>${n==='local'?'<span class="muted">不需要</span>':`<input type="password" name="key_${n}" style="width:100%" autocomplete="off" placeholder="${p.has_key?'已保存，留空表示不变':'sk-…'}">`}</td>
+     <td><input type="checkbox" name="vision_${n}" ${p.vision?'checked':''}></td></tr>`;}).join('')}</table>
    <p style="margin-top:10px"><button>保存 AI 设置</button> <button type="button" class="ghost" id="aiTest">测试能不能连上</button> <span id="aiResult" class="muted"></span></p></form>
    <p class="muted"><b>Kimi、DeepSeek</b>：标书里被处理的文字会发到这家服务商，按用量收费；主机要能上外网。密钥只保存在主机的配置文件里，不会发给其他电脑的页面。<br>
    <b>局域网里的本地模型</b>：在另一台电脑上装 Ollama 或 LM Studio 并打开“局域网访问”，把地址里的 IP 改成那台电脑的（Ollama 默认端口 11434，LM Studio 默认 1234，末尾都是 /v1）。文字不出公司网络，不花钱；效果取决于那台电脑能跑多大的模型。<br>
+   <b>能看图</b>：勾上表示这个模型能看图片，可以用来识别扫描件（Kimi 可以；DeepSeek 不行；本地模型要装带视觉的型号才行）。<br>
    通读全文一次要把整份标书发过去（一份 18 万字的标书大约相当于十几万字的用量），模型要支持长文本；本地小模型通常读不下整份。</p>`;
   const f=$('aiForm');
   f.onsubmit=guard(async e=>{e.preventDefault();
-    const rows=names.filter(n=>f['on_'+n].checked).map(n=>({name:n,base_url:f['url_'+n].value,model:f['model_'+n].value,key:f['key_'+n]?f['key_'+n].value:''}));
+    const rows=names.filter(n=>f['on_'+n].checked).map(n=>({name:n,base_url:f['url_'+n].value,model:f['model_'+n].value,key:f['key_'+n]?f['key_'+n].value:'',vision:f['vision_'+n].checked}));
     const first=f.first.value;rows.sort((a,b)=>(b.name===first)-(a.name===first));
-    await api('POST','/api/ai/config',null,{providers:rows});state=await api('GET','/api/state');notice('已保存');drawAi();});
+    await api('POST','/api/ai/config',null,{providers:rows});state=await api('GET','/api/state');notice('已保存');drawAi();if($('ocrBox'))drawOcr();});
   $('aiTest').onclick=guard(async()=>{$('aiResult').textContent='正在测试（每个服务发一句话）…';
     const r=await api('POST','/api/ai/test',null,{});
     $('aiResult').innerHTML=r.results.length?r.results.map(x=>`${h((c.presets[x.name]||{}).label||x.name)}：${x.ok?`<span class="tag ok">通，${x.seconds} 秒</span>`:`<span class="tag bad">不通</span> ${h(x.error)}`}`).join('　'):'还没有保存任何服务';});
@@ -363,20 +385,25 @@ function findParaDialog(q){
 function tenderDialog(){
   const p=project,d=dialog(`<h2>让 AI 读招标文件，列出要交的材料</h2>
    <p class="muted">AI 列的是候选：每一条都带着招标文件里的原话，程序已核对这句原话确实在文件里。请对照原文勾选、补漏。${aiHint()}</p>
-   <p><button id="tFile" type="button" ${state.ai.length?'':'disabled'}>选择招标文件（Word、PDF 或文本）</button> <span class="muted">带“禁止复制”限制的 PDF 也能读；扫描件（每页是一张图片）读不了，请先做文字识别再贴到下面</span></p>
+   <p><button id="tFile" type="button" ${state.ai.length?'':'disabled'}>选择招标文件（Word、PDF、图片或文本）</button> <span class="muted">带“禁止复制”限制的 PDF 也能读。扫描件和拍的照片：${state.ocr.local?'主机会先做文字识别（'+h(state.ocr.local)+'），认出来的字可能有错，请对照原件':state.ocr.ai?'主机上没有识别引擎，可以把图片发给 '+h(state.ocr.ai)+' 识别，发之前会先问你':'主机上没有文字识别引擎，读不了，请把文字贴到下面'}</span></p>
    <textarea id="tText" rows="5" placeholder="或者把招标文件的文字贴在这里"></textarea>
    <p><button id="tGo" type="button" class="ghost" ${state.ai.length?'':'disabled'}>读贴进来的文字</button></p><div id="tOut"></div>
    <form method="dialog"><p><button class="ghost">关闭</button></p></form>`);
   d.classList.add('wide');
-  const show=r=>{$('tOut').innerHTML=r.items.length?`<p class="muted">由 ${h(r.provider+' '+r.model)} 读出 ${r.items.length} 项，用时 ${r.seconds} 秒${r.chars?'，招标文件共 '+r.chars+' 字':''}。${r.note?'<b>注意：'+h(r.note)+'，这些页里的要求不在下面的清单里。</b>':''}</p>
+  const show=r=>{$('tOut').innerHTML=r.items.length?`<p class="muted">由 ${h(r.provider+' '+r.model)} 读出 ${r.items.length} 项，用时 ${r.seconds} 秒${r.chars?'，招标文件共 '+r.chars+' 字':''}。${r.note?'<b>注意：'+h(r.note)+'。</b>':''}</p>
     <div style="max-height:40vh;overflow:auto"><table><tr><th style="width:36px"></th><th>材料</th><th>招标文件原话</th><th style="width:60px">介质</th></tr>${r.items.map((x,n)=>`<tr><td><input type="checkbox" data-t="${n}" checked></td><td>${h(x.title)}</td><td class="muted">${h(x.source)}</td><td>${x.channel}</td></tr>`).join('')}</table></div>
     <p style="margin-top:10px"><label>负责人<input id="tOwner" size="8"></label><label>内部截止<input type="date" id="tDue" max="${p.deadline}"></label> <button id="tAdd" type="button" style="margin-top:20px">把勾选的加入必交件清单</button></p>`:`<p class="muted">AI 没有读出能在原文里核对上的条目。请人工登记。${r.note?'（'+h(r.note)+'）':''}</p>`;
     if($('tAdd'))$('tAdd').onclick=guard(async()=>{const owner=$('tOwner').value.trim(),due=$('tDue').value;if(!owner||!due)return notice('请填负责人和内部截止日期',true);
       const chosen=r.items.filter((x,n)=>$('tOut').querySelector(`[data-t="${n}"]`).checked);let ok=0;const skipped=[];
       for(const x of chosen){try{project=await api('POST','/api/project/act',{id:project.id,seq:project.seq,action:'add_item',title:x.title,source:x.source,owner,due,channel:x.channel});ok++;}catch(e){if(e.code!==422)throw e;skipped.push(e.message);}}
       d.close();showProject();notice(`已加入 ${ok} 项`+(skipped.length?'；跳过：'+skipped.join('；'):''),skipped.length>0);});};
-  const run=fn=>guard(async()=>{$('tOut').innerHTML='<p class="muted">AI 正在读，长文件可能要一两分钟 …</p>';try{show(await fn());}catch(e){$('tOut').innerHTML='';throw e;}});
-  $('tFile').onclick=guard(async()=>{const [f]=await pickFile('.docx,.pdf,.txt,.md');if(f)await run(()=>api('POST','/api/ai/read_tender',{name:f.name},f))();});
+  const run=fn=>guard(async()=>{$('tOut').innerHTML='<p class="muted">正在读，长文件可能要一两分钟；扫描件要先做文字识别，每页再加几秒 …</p>';try{show(await fn());}catch(e){$('tOut').innerHTML='';throw e;}});
+  const readFile=async f=>{let r=await api('POST','/api/ai/read_tender',{name:f.name},f);
+    if(r.ask_ocr){const a=r.ask_ocr,yes=confirm(`这份文件有 ${a.pages} 页是扫描图片，主机上没有文字识别引擎。\n\n要把这些页的图片发给 ${a.provider} 识别吗？（最多识别 60 页，按用量计费）\n\n点“取消”则不发${a.rest>50?'，只读其余有文字的页':''}。`);
+      $('tOut').innerHTML='<p class="muted">'+(yes?'正在把扫描页发给 AI 识别，每页要几秒到十几秒 …':'AI 正在读 …')+'</p>';
+      r=await api('POST','/api/ai/read_tender',{name:f.name,ocr:yes?'ai':'skip'},f);}
+    return r;};
+  $('tFile').onclick=guard(async()=>{const [f]=await pickFile('.docx,.pdf,.txt,.md,.jpg,.jpeg,.png,.tif,.tiff,.bmp');if(f)await run(()=>readFile(f))();});
   $('tGo').onclick=run(()=>api('POST','/api/ai/read_tender',{paste:1},{text:$('tText').value}));
 }
 async function commitDialog(){

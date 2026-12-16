@@ -5,10 +5,10 @@ Kimi、DeepSeek，或局域网里另一台电脑上的本地模型（Ollama、LM
 AI 只出“候选”：润色稿、疑点、必交件清单都要人看过、点了采用才生效。
 程序对 AI 的输出再做一道硬检查（不许新增数字、引用的原文必须真的在文档里），不过关的直接标出来或丢掉。
 """
-import json, re, time, urllib.error, urllib.request
+import base64, json, re, time, urllib.error, urllib.request
 
 PRESETS = {
-    'kimi': {'label': 'Kimi（月之暗面）', 'base_url': 'https://api.moonshot.cn/v1', 'model': 'kimi-k3.1-pro'},
+    'kimi': {'label': 'Kimi（月之暗面）', 'base_url': 'https://api.moonshot.cn/v1', 'model': 'kimi-k3.1-pro', 'vision': True},
     'deepseek': {'label': 'DeepSeek', 'base_url': 'https://api.deepseek.com', 'model': 'deepseek-v4-pro'},
     'local': {'label': '局域网里的本地模型', 'base_url': 'http://192.168.1.10:11434/v1', 'model': ''},
 }
@@ -37,6 +37,39 @@ def providers(cfg):
         if p.get('base_url') and p.get('model') and (p.get('key') or p.get('name') == 'local'):
             out.append(p)
     return out
+
+
+def sees_images(p):
+    """这个服务的模型能不能看图（用来识别扫描件）。老配置里没有这一项：Kimi 默认能，其他默认不能。"""
+    return bool(p.get('vision', p.get('name') == 'kimi'))
+
+
+def vision_providers(cfg):
+    return [p for p in providers(cfg) if sees_images(p)]
+
+
+OCR_RULES = ('你是文字识别工具。把图片里的文字按阅读顺序原样抄出来：不要解释、不要改写、不要翻译、不要补充图片里没有的内容；'
+             '表格按行抄，单元格之间用空格隔开；实在看不清的字用“□”代替；图片里没有文字就只回复“（无文字）”。只输出抄出来的文字。')
+MIME = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png'}
+
+
+def ocr_image(cfg, data, ext):
+    """让能看图的服务把一张图片里的文字抄出来。图片会发给服务商。"""
+    if ext not in MIME:
+        return ''               # 传真那种黑白压缩的扫描页（TIFF）AI 服务不收
+    ps = vision_providers(cfg)
+    if not ps:
+        raise AIError('没有配置能看图的 AI 服务')
+    user = [{'type': 'image_url', 'image_url': {'url': 'data:%s;base64,%s' % (MIME[ext], base64.b64encode(data).decode('ascii'))}},
+            {'type': 'text', 'text': '请把这张图片里的文字抄出来。'}]
+    errors = []
+    for p in ps:
+        try:
+            text = call(p, OCR_RULES, user, 6000, 240)['text']
+            return '' if '无文字' in text[:12] else text
+        except AIError as e:
+            errors.append(str(e))
+    raise AIError('AI 看图没有成功：' + '；'.join(errors))
 
 
 def call(p, system, user, max_tokens=4000, timeout=180, retry=True):

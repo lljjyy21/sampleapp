@@ -5,7 +5,12 @@ import argparse, json, re, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+SEEN = '第三章 投标人须知\n投标人须提供营业执照复印件。投标人应提交法定代表人授权书；投标人须提交西服样衣两套。\n其他条款。其他条款。其他条款。其他条款。其他条款。其他条款。'
+
+
 def answer(system, user):
+    if not isinstance(user, str):       # 带图片的请求：假装把图片里的字抄出来
+        return SEEN if any(part.get('type') == 'image_url' and part['image_url']['url'].startswith('data:image/') for part in user) else '（无文字）'
     if '只回复一个字' in system:
         return '通'
     if '审校' in system:      # 一致性检查：一条真的（两处原文都在），一条编的（原文不存在，应被程序丢弃）
@@ -38,13 +43,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8'))
-        Handler.calls.append({'path': self.path, 'auth': self.headers.get('Authorization'), 'model': body.get('model')})
+        Handler.calls.append({'path': self.path, 'auth': self.headers.get('Authorization'), 'model': body.get('model'), 'image': not isinstance(body['messages'][-1]['content'], str)})
         if getattr(self.server, 'refuse', False):
             raw, code = json.dumps({'error': {'message': 'Incorrect API key'}}).encode(), 401
         else:
             system, user = body['messages'][0]['content'], body['messages'][-1]['content']
             raw, code = json.dumps({'choices': [{'message': {'role': 'assistant', 'content': answer(system, user)}, 'finish_reason': 'stop'}],
-                                    'usage': {'total_tokens': len(system) + len(user)}}, ensure_ascii=False).encode('utf-8'), 200
+                                    'usage': {'total_tokens': len(system) + len(str(user))}}, ensure_ascii=False).encode('utf-8'), 200
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(raw)))

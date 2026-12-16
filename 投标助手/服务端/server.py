@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs, unquote, quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import rules, vi, auth, search, content, modules, ai, pdftext, ledger, handover
+import rules, vi, auth, search, content, modules, ai, pdftext, ledger, handover, ocr
 
 ROOT = os.path.dirname(HERE)
 LIBS = ('资料库', '模板库', '图片库', '项目库')
@@ -70,7 +70,9 @@ def get_index():
     roots = {k: CONFIG['dirs'][k] for k in LIBS[:3]} if configured() else {}
     with LOCK:
         if INDEX is None or INDEX.roots != roots:
-            INDEX = search.Index(os.path.join(os.path.dirname(CONFIG_PATH), '搜索索引.db'), roots, load_meta)
+            if INDEX is not None:
+                INDEX.close()
+            INDEX = search.Index(os.path.join(os.path.dirname(CONFIG_PATH), '搜索索引.db'), roots, load_meta, ocr)
             threading.Thread(target=INDEX.refresh, kwargs={'force': True}, daemon=True).start()
         return INDEX
 
@@ -358,8 +360,22 @@ def ai_cfg():
 
 def ai_public():
     """给页面看的 AI 配置：不含密钥。"""
-    return [{'name': p.get('name', ''), 'base_url': p.get('base_url', ''), 'model': p.get('model', ''), 'has_key': bool(p.get('key'))}
+    return [{'name': p.get('name', ''), 'base_url': p.get('base_url', ''), 'model': p.get('model', ''), 'has_key': bool(p.get('key')), 'vision': ai.sees_images(p)}
             for p in ai_cfg().get('providers') or []]
+
+
+def ocr_state():
+    """扫描件文字识别现在能用什么：本机引擎的名字（没有是空）、能看图的 AI 服务的名字（没有是空）。"""
+    local = next((e['label'] for e in ocr.engines() if e['ok']), '')
+    seeing = ai.vision_providers(ai_cfg())
+    return {'local': local, 'ai': (ai.PRESETS.get(seeing[0]['name'], {}).get('label') or seeing[0]['name']) if seeing else ''}
+
+
+def ocr_ai(data, ext):
+    try:
+        return ai.ocr_image(ai_cfg(), data, ext)
+    except ai.AIError as e:
+        raise ocr.OcrError(str(e))
 
 
 def run_ai(fn, *args):
@@ -634,8 +650,8 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.9', 'login': self.login_state(),
-                            'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.10', 'login': self.login_state(),
+                            'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES), 'ocr': ocr_state(),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
             self.host_only()
@@ -648,6 +664,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/ai/config':
             self.host_only()
             self.send_json({'providers': ai_public(), 'presets': ai.PRESETS, 'modes': list(ai.MODES)})
+        elif path == '/api/ocr/status':
+            self.host_only()
+            st = get_index().status()['libs'] if configured() else {}
+            self.send_json({'engines': [{k: e[k] for k in ('id', 'label', 'ok', 'detail')} for e in ocr.engines(q.get('refresh') == '1')], 'ai': ocr_state()['ai'],
+                            'waiting': sum(v['等待识别'] for v in st.values()), 'done': sum(v['识别可搜'] for v in st.values()),
+                            'libs': list(search.OCR_LIBS), 'pdf_pages': search.OCR_PDF_PAGES})
         elif login_on() and not self.me():   # 开启登录后，查看也要先登录，主机也一样；主机不登录只能进设置
             raise Refuse('请先用手机号登录后再查看', 401)
         elif path == '/api/search':
@@ -700,6 +722,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.login_post(path)
         if path in ('/api/ai/config', '/api/ai/test'):
             return self.ai_admin(path)
+        if path == '/api/ocr/test':             # 用程序自带的一张测试图片试一次
+            self.host_only()
+            engine = self.body_json().get('engine')
+            if engine not in ocr.LABELS:
+                raise Refuse('没有这种识别方式')
+            return self.send_json(ocr.self_test(engine, ocr_ai))
         self.may_edit()
         who = self.who()
         if path == '/api/mkdir':
@@ -861,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
             key = (p.get('key') or '').strip() or old.get(name, {}).get('key', '')
             if not key and name != 'local':
                 raise Refuse('“%s”还没有填密钥' % name)
-            out.append({'name': name, 'base_url': url, 'model': model, 'key': key})
+            out.append({'name': name, 'base_url': url, 'model': model, 'key': key, 'vision': bool(p.get('vision'))})
         cfg = dict(CONFIG)
         cfg['ai'] = {'providers': out}
         with LOCK:
@@ -870,7 +898,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({'ok': True, 'providers': ai_public()})
 
     def read_tender(self, q):
-        """读招标文件，列出要交的材料（候选，人来勾选）。Word、PDF、文本文件可以直接读；扫描件没有文字层，读不了。"""
+        """读招标文件，列出要交的材料（候选，人来勾选）。Word、PDF、文本文件直接读；扫描的 PDF 和图片先做文字识别。
+        文字识别用本机的引擎；本机没有、又配了能看图的 AI 时，先问人同不同意把图片发出去（q['ocr']：'ai' 同意，'skip' 不发）。"""
         note = ''
         if q.get('paste') == '1':
             text = self.body_json().get('text') or ''
@@ -881,19 +910,37 @@ class Handler(BaseHTTPRequestHandler):
                 os.rename(src, src + ext)
                 src += ext
             try:
+                state, how = ocr_state(), q.get('ocr')
+                engine = ocr.local_engine() or ('ai' if state['ai'] and how == 'ai' else None)
+                can_ask = not engine and state['ai'] and how != 'skip'
+                nothing = '主机上没有可用的文字识别引擎（管理员可以在主机的“设置”页看“扫描件文字识别”）。也可以把文字贴到文本框里。'
                 if ext == '.pdf':
                     try:
-                        r = pdftext.extract(src)
+                        r = pdftext.extract(src, ocr=(lambda pages: ocr.recognize_pages(pages, engine, ocr_ai)) if engine else None, ocr_pages=60 if engine == 'ai' else 400)
                     except pdftext.PdfError as e:
                         raise Refuse(str(e))
+                    if r['scanned'] and can_ask:
+                        return self.send_json({'ask_ocr': {'pages': len(r['scanned']), 'provider': state['ai'], 'rest': len(r['text'].strip())}})
                     text, note = r['text'], pdftext.summary(r)
                     if len(text.strip()) < 50:
-                        raise Refuse('这份 PDF 是扫描件（每页是一张图片，没有文字层），程序读不出文字。请先用带文字识别（OCR）的软件转成文字，再把文字贴到文本框里。'
-                                     if r['scanned'] else '这份 PDF 里没有读出文字。请把文字复制出来贴到文本框里。')
+                        raise Refuse(('这份 PDF 是扫描件（每页是一张图片，没有文字层），' + ('文字识别没有认出像样的文字。请换一份清楚的，或把文字贴到文本框里。' if engine else nothing))
+                                     if r['scanned'] or r['ocr'] else '这份 PDF 里没有读出文字。请把文字复制出来贴到文本框里。')
+                elif ext in ocr.IMAGE_EXT:
+                    if not engine:
+                        if can_ask:
+                            return self.send_json({'ask_ocr': {'pages': 1, 'provider': state['ai'], 'rest': 0}})
+                        raise Refuse('这是一张图片，' + nothing)
+                    try:
+                        text = ocr.recognize_image(src, engine, ocr_ai)
+                    except ocr.OcrError as e:
+                        raise Refuse(str(e))
+                    note = '这是图片，文字是识别出来的，可能有错字，请对照原件'
+                    if len(text.strip()) < 50:
+                        raise Refuse('这张图片里没有认出像样的文字。请换一张清楚的，或把文字贴到文本框里。')
                 else:
                     text, kind = search.extract(src) if ext in ('.docx', '.txt', '.md') else ('', '')
                     if kind != '正文可搜':
-                        raise Refuse('这个文件读不出文字。支持 Word（.docx）、PDF 和文本文件；老的 .doc 请先另存为 .docx。')
+                        raise Refuse('这个文件读不出文字。支持 Word（.docx）、PDF、图片和文本文件；老的 .doc 请先另存为 .docx。')
             finally:
                 if temp:
                     os.remove(src)
@@ -1113,6 +1160,7 @@ def main():
     except OSError:
         sys.exit('端口 %d 已被占用：投标助手可能已经在运行（直接用浏览器打开 http://127.0.0.1:%d 即可），\n或用 --port 换一个端口。' % (port, port))
     server.daemon_threads = True
+    threading.Thread(target=ocr.engines, daemon=True).start()      # 先在后台找一遍识别引擎，第一次打开页面不用等
     print('投标助手已启动。关闭本窗口即停止服务。\n')
     print('  本机打开：      http://127.0.0.1:%d' % port)
     for url in ([] if a.local_only else lan_addresses(port)):

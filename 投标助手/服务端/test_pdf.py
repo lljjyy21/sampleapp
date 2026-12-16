@@ -11,7 +11,7 @@ from pypdf._crypt_providers import crypt_provider
 assert crypt_provider[0] == 'bid_assistant_pure_python', crypt_provider
 
 
-def make_pdf(path, pages):
+def make_pdf(path, pages, image=(1, 1)):
     """pages：每页一个字符串（多行用换行分开）；None 表示这一页是扫描图片；
     或者一个列表 [(横坐标, 纵坐标, 文字或[文字, 往右挪的千分之几字宽, 文字…]), …]，按给的顺序写进文件（字号 10，每个字宽 10）。
     字体只给“字形编号 → 文字”的对照表，和真实的中文 PDF 一样。"""
@@ -27,7 +27,7 @@ def make_pdf(path, pages):
             3: b'<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAA+Hei /Encoding /Identity-H /DescendantFonts [4 0 R] /ToUnicode 5 0 R >>',
             4: b'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAA+Hei /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>',
             5: stream('', cmap),
-            6: stream('/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8', b'\x80')}
+            6: stream('/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8' % image, b'\x80' * (image[0] * image[1]))}
     kids = []
     for p in pages:
         n = len(objs) + 2
@@ -116,7 +116,7 @@ if __name__ == '__main__':
         mixed = os.path.join(d, '夹扫描页.pdf')
         make_pdf(mixed, [PAGE1, None, PAGE2, None])
         r = pdftext.extract(mixed)
-        assert r['scanned'] == [2, 4] and '3.4 投标保证金' in r['text'] and pdftext.summary(r) == '有 2 页是扫描图片，读不出文字（第 2、4 页）', r
+        assert r['scanned'] == [2, 4] and '3.4 投标保证金' in r['text'] and pdftext.summary(r) == '有 2 页是扫描图片，读不出文字（第 2、4 页），这几页里的内容没有读到', r
         scan = os.path.join(d, '扫描件.pdf')
         make_pdf(scan, [None, None, None])
         r = pdftext.extract(scan)

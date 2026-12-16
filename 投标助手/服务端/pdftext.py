@@ -42,8 +42,10 @@ class PdfError(ValueError):
     """这份 PDF 读不了；文字直接显示给用户。"""
 
 
-def extract(path, max_pages=2000, max_chars=2000000):
-    """返回 {'text', 'pages', 'read', 'scanned': [页码], 'encrypted'}。text 里已去掉重复的页眉页脚，折断的句子已接回。"""
+def extract(path, max_pages=2000, max_chars=2000000, ocr=None, ocr_pages=400):
+    """返回 {'text', 'pages', 'read', 'scanned': [读不出的扫描页], 'ocr': [靠文字识别读出来的页], 'encrypted'}。
+    text 里已去掉重复的页眉页脚，折断的句子已接回。
+    ocr：可选的文字识别函数，收 {页码: 页对象}，回 {页码: 文字}；给了就用它读扫描页（最多 ocr_pages 页）。"""
     if pypdf is None:
         raise PdfError('这台主机的 Python 版本太旧（读 PDF 需要 3.10 或更高）。请用安装程序安装，或升级 Python；也可以把文字复制出来贴进来。')
     try:
@@ -56,22 +58,34 @@ def extract(path, max_pages=2000, max_chars=2000000):
         raise
     except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, RecursionError) as e:
         raise PdfError('这不是有效的 PDF 文件，或者文件已损坏（%s）' % (str(e)[:80] or type(e).__name__))
-    parts, scanned, size, read = [], [], 0, 0
+    texts, scans, size, read = {}, {}, 0, 0
     for n in range(min(total, max_pages)):
         try:
             page = reader.pages[n]
             text = page_text(page)
             if len(text) < SCAN_CHARS and has_image(page):
-                scanned.append(n + 1)
+                scans[n + 1] = page
         except Exception:      # 个别页坏了不影响别的页
             text = ''
         read += 1
         if text:
-            parts.append(text)
+            texts[n + 1] = text
             size += len(text)
             if size >= max_chars * 2:      # 页眉页脚还没去掉，先多读一些
                 break
-    return {'text': compose(parts)[:max_chars], 'pages': total, 'read': read, 'scanned': scanned, 'encrypted': encrypted}
+    recognised = []
+    if ocr and scans:
+        try:
+            got = ocr({n: scans[n] for n in sorted(scans)[:ocr_pages]})
+        except Exception:      # 识别引擎出了问题：这些页按读不出处理，别的页照常
+            got = {}
+        for n, t in got.items():
+            if t.strip():
+                texts[n] = (texts[n] + '\n' + t) if n in texts else t
+                recognised.append(n)
+    left = [n for n in sorted(scans) if n not in recognised]
+    return {'text': compose([texts[n] for n in sorted(texts)])[:max_chars], 'pages': total, 'read': read,
+            'scanned': left, 'ocr': sorted(recognised), 'encrypted': encrypted}
 
 
 def _exact_positions():
@@ -191,12 +205,17 @@ def has_image(page):
         return False
 
 
+def _page_list(pages):
+    return '第 %s 页%s' % ('、'.join(map(str, pages[:8])), ' 等' if len(pages) > 8 else '')
+
+
 def summary(r):
-    """给人看的一句话：读了多少页、有没有读不出的扫描页。没什么可说的返回空字符串。"""
+    """给人看的一句话：读了多少页、哪些页是识别出来的、有没有读不出的扫描页。没什么可说的返回空字符串。"""
     notes = []
     if r['read'] < r['pages']:
         notes.append('共 %d 页，只读了前 %d 页' % (r['pages'], r['read']))
+    if r.get('ocr'):
+        notes.append('有 %d 页是扫描图片，文字是识别出来的，可能有错字，请对照原件（%s）' % (len(r['ocr']), _page_list(r['ocr'])))
     if r['scanned']:
-        s = r['scanned']
-        notes.append('有 %d 页是扫描图片，读不出文字（第 %s 页%s）' % (len(s), '、'.join(map(str, s[:8])), ' 等' if len(s) > 8 else ''))
+        notes.append('有 %d 页是扫描图片，读不出文字（%s），这几页里的内容没有读到' % (len(r['scanned']), _page_list(r['scanned'])))
     return '；'.join(notes)
