@@ -3,8 +3,8 @@
 
 程序自己不认字，只负责三件事：把 PDF 扫描页里的图片取出来、交给识别引擎、把识别结果收拾干净。
 识别引擎有三种，哪种能用用哪种：
-  windows    Windows 10/11 自带的文字识别（主机是中文版 Windows 一般就有，不用装东西）
-  tesseract  开源的 Tesseract（要另装，并带简体中文语言包 chi_sim）
+  tesseract  开源的 Tesseract（Windows 安装包里自带，在程序文件夹的 tesseract 里；别的系统要另装，并带简体中文语言包 chi_sim）
+  windows    Windows 10/11 自带的文字识别（主机是中文版 Windows 一般就有）
   ai         能看图的 AI 服务（图片会发给服务商；只在读招标文件时、由人同意后才用）
 识别出来的文字可能有错字，凡是用到的地方都要告诉用户“请对照原件”。
 """
@@ -115,7 +115,13 @@ def _probe_windows():
     return {'ok': False, 'detail': '这台 Windows 的文字识别用不了（%s）' % ((err or out)[:120] or '没有输出')}
 
 
+BUNDLED = os.path.join(os.path.dirname(HERE), 'tesseract')        # 安装包自带的 Tesseract（只有 Windows 安装包里有）
+
+
 def tesseract_path():
+    exe = os.path.join(BUNDLED, 'tesseract.exe')
+    if os.name == 'nt' and os.path.isfile(exe):
+        return exe
     exe = shutil.which('tesseract')
     if exe:
         return exe
@@ -126,26 +132,33 @@ def tesseract_path():
     return None
 
 
+def _tess_env(exe):
+    env = dict(os.environ, OMP_THREAD_LIMIT='1')        # 几张图同时识别，每个进程只用一个核
+    if os.path.dirname(exe) == BUNDLED:
+        env['TESSDATA_PREFIX'] = os.path.join(BUNDLED, 'tessdata')       # 自带的语言包；不受主机上别的 Tesseract 设置影响
+    return env
+
+
 def _probe_tesseract():
     exe = tesseract_path()
     if not exe:
         return {'ok': False, 'detail': '没有安装'}
     try:
-        r = subprocess.run([exe, '--list-langs'], capture_output=True, timeout=30, creationflags=NO_WINDOW)
+        r = subprocess.run([exe, '--list-langs'], capture_output=True, timeout=30, env=_tess_env(exe), creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         return {'ok': False, 'detail': '启动不了（%s）' % (str(e)[:80] or type(e).__name__)}
     langs = set((r.stdout + r.stderr).decode('utf-8', 'replace').split())
     if 'chi_sim' not in langs:
         return {'ok': False, 'detail': '已安装，但缺少简体中文语言包（chi_sim）'}
-    return {'ok': True, 'detail': '带简体中文语言包', 'exe': exe, 'osd': 'osd' in langs}
+    return {'ok': True, 'detail': '随安装包自带，带简体中文语言包' if os.path.dirname(exe) == BUNDLED else '带简体中文语言包', 'exe': exe, 'osd': 'osd' in langs}
 
 
 def engines(refresh=False):
     """本机的识别引擎：[{'id', 'label', 'ok', 'detail'}]，能用的排在前面的先用。"""
     global _found
     with _lock:
-        if _found is None or refresh:
-            _found = [dict(_probe_windows(), id='windows'), dict(_probe_tesseract(), id='tesseract')]
+        if _found is None or refresh:       # 顺序就是优先顺序：Tesseract 在前（安装包自带、实测过），Windows 自带的做后备
+            _found = [dict(_probe_tesseract(), id='tesseract'), dict(_probe_windows(), id='windows')]
         return [dict(e, label=LABELS[e['id']]) for e in _found]
 
 
@@ -160,7 +173,7 @@ def _tesseract(path):
     e = next(x for x in engines() if x['id'] == 'tesseract')
     # 只用简体中文一种语言：同时开英文时，夹在数字中间的“年、月”会被认成字母
     cmd = [e['exe'], path, 'stdout', '-l', 'chi_sim', '--psm', '1' if e.get('osd') else '3']
-    env = dict(os.environ, OMP_THREAD_LIMIT='1')        # 几张图同时识别，每个进程只用一个核
+    env = _tess_env(e['exe'])
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:

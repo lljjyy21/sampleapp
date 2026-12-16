@@ -650,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
                             'dirs': c.get('dirs') or {k: os.path.join(default_base(), k) for k in LIBS},
                             'company': c.get('company') or vi.load_vi()['company'], 'need_key': bool(c.get('edit_key')),
                             'lan': lan_addresses(port), 'host': socket.gethostname(), 'subdirs': SUBDIRS,
-                            'today': time.strftime('%Y-%m-%d'), 'version': '0.10', 'login': self.login_state(),
+                            'today': time.strftime('%Y-%m-%d'), 'version': '0.11', 'login': self.login_state(),
                             'ai': [p['name'] for p in ai.providers(ai_cfg())], 'ai_modes': list(ai.MODES), 'ocr': ocr_state(),
                             'lib_info': lib_info(), 'drives': drives() if self.is_host() else []})
         elif path == '/api/login/admin':
@@ -1143,6 +1143,13 @@ class Handler(BaseHTTPRequestHandler):
                 os.remove(src)
 
 
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """浏览器关页面、刷新时会掐断连接，这不是故障：不往窗口里打印一大段英文报错。别的错误照常打印。"""
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
+
+
 def main():
     ap = argparse.ArgumentParser(description='投标助手局域网服务')
     ap.add_argument('--port', type=int)
@@ -1156,7 +1163,7 @@ def main():
     load_config()
     port = a.port or (CONFIG or {}).get('port') or 8765
     try:
-        server = ThreadingHTTPServer(('127.0.0.1' if a.local_only else '0.0.0.0', port), Handler)
+        server = QuietServer(('127.0.0.1' if a.local_only else '0.0.0.0', port), Handler)
     except OSError:
         sys.exit('端口 %d 已被占用：投标助手可能已经在运行（直接用浏览器打开 http://127.0.0.1:%d 即可），\n或用 --port 换一个端口。' % (port, port))
     server.daemon_threads = True

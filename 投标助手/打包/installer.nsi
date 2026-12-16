@@ -30,6 +30,7 @@ Section "投标助手（必选）" SecMain
   RMDir /r "$INSTDIR\服务端"
   RMDir /r "$INSTDIR\网页"
   RMDir /r "$INSTDIR\VI规范"
+  RMDir /r "$INSTDIR\tesseract"
   SetOutPath "$INSTDIR"
   File /r "${STAGE}/*"
   ; 设置和搜索索引放在 ProgramData，普通用户也能写
@@ -67,7 +68,7 @@ Section /o "开机登录后自动启动" SecAuto
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "程序本身，自带运行环境，不需要另外安装 Python。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "程序本身，自带运行环境和扫描件文字识别（Tesseract），不需要另外安装 Python。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesk} "在桌面放“投标助手”和“一键统一格式”两个图标。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFw} "这台电脑当主机时需要。只对专用网络和域网络开放，公用网络不开放。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAuto} "主机每次开机登录后自动运行投标助手，窗口最小化。"

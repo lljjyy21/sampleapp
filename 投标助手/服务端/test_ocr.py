@@ -103,9 +103,15 @@ try:
     except ocr.OcrError:
         pass
     ocr._probe_tesseract = lambda: {'ok': True, 'detail': '带简体中文语言包', 'exe': 'tesseract', 'osd': True}
-    assert ocr.local_engine() is None and ocr.engines(refresh=True)[1]['ok'] and ocr.local_engine() == 'tesseract'      # 检测结果记住，点“重新检测”才再查
+    assert ocr.local_engine() is None and ocr.engines(refresh=True)[0]['ok'] and ocr.local_engine() == 'tesseract'      # 检测结果记住，点“重新检测”才再查
     ocr._probe_windows = lambda: {'ok': True, 'detail': '识别语言 zh-Hans-CN'}
-    assert [e['id'] for e in ocr.engines(refresh=True) if e['ok']] == ['windows', 'tesseract'] and ocr.local_engine() == 'windows'
+    assert [e['id'] for e in ocr.engines(refresh=True) if e['ok']] == ['tesseract', 'windows'] and ocr.local_engine() == 'tesseract'     # 两种都能用：先用 Tesseract
+    ocr._probe_tesseract = lambda: {'ok': False, 'detail': '没有安装'}
+    assert ocr.engines(refresh=True)[0]['ok'] is False and ocr.local_engine() == 'windows'                                    # 只有 Windows 自带的能用：用它
+    # 安装包自带的 Tesseract：只在 Windows 上认；用自带的语言包，不受主机上别的设置影响
+    assert ocr._tess_env(os.path.join(ocr.BUNDLED, 'tesseract.exe'))['TESSDATA_PREFIX'] == os.path.join(ocr.BUNDLED, 'tessdata')
+    assert 'TESSDATA_PREFIX' not in ocr._tess_env('/usr/bin/tesseract') or os.environ.get('TESSDATA_PREFIX')
+    assert os.path.basename(ocr.BUNDLED) == 'tesseract' and os.path.dirname(ocr.BUNDLED) == os.path.dirname(os.path.dirname(os.path.abspath(ocr.__file__)))
 
     # 按页识别：一页几张图的文字接在一起；零星乱码的页不算
     calls = []

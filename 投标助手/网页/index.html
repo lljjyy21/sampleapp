@@ -235,8 +235,8 @@ async function drawOcr(refresh){
    <p class="muted">${c.engines.some(e=>e.ok)?`资料库、模板库里的图片和扫描 PDF 会在后台排队识别（每份 PDF 识别前 ${c.pdf_pages} 页），识别完就能按里面的文字搜到：已识别 ${c.done} 份，排队中 ${c.waiting} 份。图片库里是照片，不识别。`
      :'主机上现在没有能用的识别方式，图片和扫描 PDF 只能按文件名和备注搜。'}
    <button class="link" id="ocrRefresh">重新检测</button><br>
-   <b>Windows 自带文字识别</b>：Windows 10、11 中文版一般已经带了，不用装东西。显示“不能用”时，按说明里的提示添加中文识别语言后点“重新检测”。<br>
-   <b>Tesseract</b>：免费的开源识别程序，要另外安装，安装时勾选简体中文（Chinese Simplified）语言包，装好后点“重新检测”。</p>`;
+   <b>Tesseract</b>：免费的开源识别程序。用安装程序装的投标助手已经自带（连同简体中文语言包），不用另外装。没有用安装程序、自己装 Python 运行的主机要另外安装 Tesseract 并勾选简体中文（Chinese Simplified）语言包，装好后点“重新检测”。<br>
+   <b>Windows 自带文字识别</b>：Windows 10、11 中文版一般已经带了，作为后备。</p>`;
   $('ocrRefresh').onclick=guard(async()=>{notice('正在检测 …');await drawOcr(true);state=await api('GET','/api/state');notice('已重新检测');});
   box.onclick=guard(async e=>{const id=e.target.dataset.ocrtest;if(!id)return;
     if(id==='ai'&&!confirm('会把程序自带的一张测试图片（上面只有“投标文件 文字识别测试”几个字）发给 AI 服务。继续吗？'))return;
@@ -262,7 +262,7 @@ async function drawAi(){
   f.onsubmit=guard(async e=>{e.preventDefault();
     const rows=names.filter(n=>f['on_'+n].checked).map(n=>({name:n,base_url:f['url_'+n].value,model:f['model_'+n].value,key:f['key_'+n]?f['key_'+n].value:'',vision:f['vision_'+n].checked}));
     const first=f.first.value;rows.sort((a,b)=>(b.name===first)-(a.name===first));
-    await api('POST','/api/ai/config',null,{providers:rows});state=await api('GET','/api/state');notice('已保存');drawAi();if($('ocrBox'))drawOcr();});
+    await api('POST','/api/ai/config',null,{providers:rows});state=await api('GET','/api/state');await drawAi();if($('ocrBox'))await drawOcr();notice('已保存');});
   $('aiTest').onclick=guard(async()=>{$('aiResult').textContent='正在测试（每个服务发一句话）…';
     const r=await api('POST','/api/ai/test',null,{});
     $('aiResult').innerHTML=r.results.length?r.results.map(x=>`${h((c.presets[x.name]||{}).label||x.name)}：${x.ok?`<span class="tag ok">通，${x.seconds} 秒</span>`:`<span class="tag bad">不通</span> ${h(x.error)}`}`).join('　'):'还没有保存任何服务';});
